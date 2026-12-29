@@ -110,6 +110,8 @@
   class InputManager {
     constructor(canvas, joystickZone, joystickKnob, sprintBtn, dashBtn) {
       this.keys = new Set();
+      this.xDirOrder = []; // last-key-wins horizontal priority (-1 or 1)
+      this.yDirOrder = []; // last-key-wins vertical priority (-1 or 1)
       this.dashQueued = false;
       this.touchActive = false;
       this.touchSprint = false;
@@ -131,6 +133,16 @@
     }
 
     _bindEvents() {
+      const pushDir = (arr, dir) => {
+        const idx = arr.indexOf(dir);
+        if (idx !== -1) arr.splice(idx, 1);
+        arr.push(dir);
+      };
+      const removeDir = (arr, dir) => {
+        const idx = arr.indexOf(dir);
+        if (idx !== -1) arr.splice(idx, 1);
+      };
+
       window.addEventListener('keydown', (e) => {
         const code = e.code;
         if (
@@ -145,15 +157,36 @@
         if (code === 'Space' && !e.repeat) {
           this.dashQueued = true;
         }
+        if (!this.keys.has(code)) {
+          if (code === 'KeyA' || code === 'ArrowLeft') pushDir(this.xDirOrder, -1);
+          if (code === 'KeyD' || code === 'ArrowRight') pushDir(this.xDirOrder, 1);
+          if (code === 'KeyW' || code === 'ArrowUp') pushDir(this.yDirOrder, -1);
+          if (code === 'KeyS' || code === 'ArrowDown') pushDir(this.yDirOrder, 1);
+        }
         this.keys.add(code);
       });
 
       window.addEventListener('keyup', (e) => {
-        this.keys.delete(e.code);
+        const code = e.code;
+        this.keys.delete(code);
+        if (code === 'KeyA' || code === 'ArrowLeft') {
+          if (!this.keys.has('KeyA') && !this.keys.has('ArrowLeft')) removeDir(this.xDirOrder, -1);
+        }
+        if (code === 'KeyD' || code === 'ArrowRight') {
+          if (!this.keys.has('KeyD') && !this.keys.has('ArrowRight')) removeDir(this.xDirOrder, 1);
+        }
+        if (code === 'KeyW' || code === 'ArrowUp') {
+          if (!this.keys.has('KeyW') && !this.keys.has('ArrowUp')) removeDir(this.yDirOrder, -1);
+        }
+        if (code === 'KeyS' || code === 'ArrowDown') {
+          if (!this.keys.has('KeyS') && !this.keys.has('ArrowDown')) removeDir(this.yDirOrder, 1);
+        }
       });
 
       window.addEventListener('blur', () => {
         this.keys.clear();
+        this.xDirOrder.length = 0;
+        this.yDirOrder.length = 0;
         this.resetJoystick();
         this.touchSprint = false;
         if (this.sprintBtn) this.sprintBtn.classList.remove('active');
@@ -236,12 +269,8 @@
     }
 
     getMoveVector() {
-      let x = 0;
-      let y = 0;
-      if (this.keys.has('KeyA') || this.keys.has('ArrowLeft')) x -= 1;
-      if (this.keys.has('KeyD') || this.keys.has('ArrowRight')) x += 1;
-      if (this.keys.has('KeyW') || this.keys.has('ArrowUp')) y -= 1;
-      if (this.keys.has('KeyS') || this.keys.has('ArrowDown')) y += 1;
+      let x = this.xDirOrder.length > 0 ? this.xDirOrder[this.xDirOrder.length - 1] : 0;
+      let y = this.yDirOrder.length > 0 ? this.yDirOrder[this.yDirOrder.length - 1] : 0;
 
       if (x === 0 && y === 0) {
         x = this.joyVec.x;
@@ -249,6 +278,7 @@
       }
 
       const len = Math.hypot(x, y);
+      if (len < 0.04) return { x: 0, y: 0, mag: 0 };
       if (len > 1) {
         x /= len;
         y /= len;
@@ -729,6 +759,8 @@
       }));
       this.horizonY = 180;
       this.playOriginY = 420;
+      this.boundaryGlow = { left: 0, right: 0, top: 0, bottom: 0 };
+      this.boundaryHit = { left: false, right: false, top: false, bottom: false };
 
       // Game state defaults
       this.bestScore = parseInt(localStorage.getItem('dune_drifter_best') || '0', 10) || 0;
@@ -777,6 +809,8 @@
       this.camera.x = 0;
       this.camera.y = 0;
       this.camera.shakeMag = 0;
+      this.boundaryGlow = { left: 0, right: 0, top: 0, bottom: 0 };
+      this.boundaryHit = { left: false, right: false, top: false, bottom: false };
 
       // Time & weather
       this.dayDuration = 78; // seconds per full day/night cycle
@@ -841,6 +875,79 @@
       this.ui.muteIcon.textContent = this.sound.muted ? '🔇' : '🔊';
     }
 
+    _updateViewportMetrics() {
+      this.horizonY = Math.round(clamp(this.viewH * (this.viewW < this.viewH ? 0.24 : 0.27), 120, 250));
+      this.playOriginX = this.viewW / 2;
+      this.playOriginY = this.horizonY + (this.viewH - this.horizonY) * 0.52;
+    }
+
+    _getCanvasPlayBounds() {
+      const z = this.camera.zoom || 1;
+      const ox = this.playOriginX ?? this.viewW / 2;
+      const oy = this.playOriginY ?? this.horizonY + (this.viewH - this.horizonY) * 0.52;
+      const padX = 24;
+      const padTop = 38; // keeps hat crown safely below the sky horizon
+      const padBottom = 22; // keeps boots & shadow inside the bottom edge
+
+      const minX = this.camera.x + (padX * z - ox) / z;
+      const maxX = this.camera.x + (this.viewW - padX * z - ox) / z;
+      const minY = this.camera.y + (this.horizonY + padTop * z - oy) / z;
+      const maxY = this.camera.y + (this.viewH - padBottom * z - oy) / z;
+
+      return {
+        minX: Math.min(minX, maxX),
+        maxX: Math.max(minX, maxX),
+        minY: Math.min(minY, maxY),
+        maxY: Math.max(minY, maxY),
+      };
+    }
+
+    _clampPlayerToBounds(emitFeedback = true) {
+      const p = this.player;
+      const bounds = this._getCanvasPlayBounds();
+      const hit = this.boundaryHit;
+      hit.left = false;
+      hit.right = false;
+      hit.top = false;
+      hit.bottom = false;
+
+      if (p.x <= bounds.minX) {
+        if (emitFeedback && p.vx < -140) {
+          this.fx.spawnBurst(bounds.minX, p.y + 6, 4, '#f7d589', 25, 75, 2, 4, 0.18, 0.34);
+        }
+        p.x = bounds.minX;
+        if (p.vx < 0) p.vx = 0;
+        hit.left = true;
+        if (emitFeedback) this.boundaryGlow.left = 1;
+      } else if (p.x >= bounds.maxX) {
+        if (emitFeedback && p.vx > 140) {
+          this.fx.spawnBurst(bounds.maxX, p.y + 6, 4, '#f7d589', 25, 75, 2, 4, 0.18, 0.34);
+        }
+        p.x = bounds.maxX;
+        if (p.vx > 0) p.vx = 0;
+        hit.right = true;
+        if (emitFeedback) this.boundaryGlow.right = 1;
+      }
+
+      if (p.y <= bounds.minY) {
+        if (emitFeedback && p.vy < -140) {
+          this.fx.spawnBurst(p.x, bounds.minY, 4, '#f7d589', 25, 75, 2, 4, 0.18, 0.34);
+        }
+        p.y = bounds.minY;
+        if (p.vy < 0) p.vy = 0;
+        hit.top = true;
+        if (emitFeedback) this.boundaryGlow.top = 1;
+      } else if (p.y >= bounds.maxY) {
+        if (emitFeedback && p.vy > 140) {
+          this.fx.spawnBurst(p.x, bounds.maxY, 4, '#f7d589', 25, 75, 2, 4, 0.18, 0.34);
+        }
+        p.y = bounds.maxY;
+        if (p.vy > 0) p.vy = 0;
+        hit.bottom = true;
+        if (emitFeedback) this.boundaryGlow.bottom = 1;
+      }
+    }
+
     _setupResize() {
       const resize = () => {
         const rect = this.shell.getBoundingClientRect();
@@ -852,6 +959,8 @@
         this.canvas.height = Math.round(this.viewH * this.dpr);
         this.ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
         this.camera.updateZoom(this.viewW, this.viewH);
+        this._updateViewportMetrics();
+        if (this.player) this._clampPlayerToBounds(false);
       };
 
       resize();
@@ -1088,9 +1197,15 @@
       } else {
         const targetVx = move.x * speed;
         const targetVy = move.y * speed;
-        const accel = 1 - Math.exp(-12 * dt);
-        p.vx = lerp(p.vx, targetVx, accel);
-        p.vy = lerp(p.vy, targetVy, accel);
+        // Distinct acceleration, direction-reversal, and deceleration curves for silky feel
+        const reversingX = move.x !== 0 && p.vx * move.x < 0;
+        const reversingY = move.y !== 0 && p.vy * move.y < 0;
+        const rateX = move.x === 0 ? 11 : reversingX ? 22 : 15;
+        const rateY = move.y === 0 ? 11 : reversingY ? 22 : 15;
+        p.vx = lerp(p.vx, targetVx, 1 - Math.exp(-rateX * dt));
+        p.vy = lerp(p.vy, targetVy, 1 - Math.exp(-rateY * dt));
+        if (move.x === 0 && Math.abs(p.vx) < 2) p.vx = 0;
+        if (move.y === 0 && Math.abs(p.vy) < 2) p.vy = 0;
       }
 
       // Sandstorm wind push when unsheltered
@@ -1102,6 +1217,16 @@
 
       p.x += p.vx * dt;
       p.y += p.vy * dt;
+
+      // Keep explorer strictly inside the visible playable canvas boundaries
+      this._clampPlayerToBounds(true);
+
+      // Decay boundary edge shimmer feedback
+      const glowFade = Math.exp(-6.5 * dt);
+      this.boundaryGlow.left *= glowFade;
+      this.boundaryGlow.right *= glowFade;
+      this.boundaryGlow.top *= glowFade;
+      this.boundaryGlow.bottom *= glowFade;
 
       const actualSpeed = Math.hypot(p.vx, p.vy);
       if (actualSpeed > 22) {
@@ -1314,8 +1439,9 @@
       // Compute score
       this.score = Math.floor(this.survivalTime * 2) + this.distanceScore + this.relics * 100;
 
-      // Update camera, effects, and wind
-      this.camera.follow(p.x, p.y, p.vx, p.vy, dt);
+      // Gentle camera parallax follow keeps mountains alive while all 4 canvas edges remain reachable
+      this.camera.follow(p.x * 0.08, p.y * 0.06, p.vx * 0.08, p.vy * 0.06, dt);
+      this._clampPlayerToBounds(false);
       this.fx.update(dt);
       this._updateWindMotes(dt, 1);
       this._updateSkyLife(dt);
@@ -1384,8 +1510,10 @@
 
     _updateDebug() {
       const p = this.player;
+      const b = this.boundaryHit;
+      const edges = [b.left && 'L', b.right && 'R', b.top && 'T', b.bottom && 'B'].filter(Boolean).join('') || 'clear';
       this.ui.debugBadge.textContent =
-        `FPS: ${this.fps}  Anim: ${p.animState}\n` +
+        `FPS: ${this.fps}  Anim: ${p.animState}  Bounds: ${edges}\n` +
         `Viewport: ${this.viewW}x${this.viewH} @${this.dpr.toFixed(1)}x\n` +
         `Zoom: ${this.camera.zoom.toFixed(2)}\n` +
         `Pos: ${Math.round(p.x)}, ${Math.round(p.y)}\n` +
@@ -2560,6 +2688,37 @@
         ctx.moveTo(mx, my);
         ctx.lineTo(mx + dx, my + dy);
         ctx.stroke();
+      }
+
+      // Subtle golden rim glow along any canvas edge the explorer touches
+      const g = this.boundaryGlow;
+      if (g.left > 0.04) {
+        const lg = ctx.createLinearGradient(0, 0, 26, 0);
+        lg.addColorStop(0, `rgba(255, 226, 146, ${(g.left * 0.55).toFixed(3)})`);
+        lg.addColorStop(1, 'rgba(255, 226, 146, 0)');
+        ctx.fillStyle = lg;
+        ctx.fillRect(0, this.horizonY, 26, h - this.horizonY);
+      }
+      if (g.right > 0.04) {
+        const rg = ctx.createLinearGradient(w, 0, w - 26, 0);
+        rg.addColorStop(0, `rgba(255, 226, 146, ${(g.right * 0.55).toFixed(3)})`);
+        rg.addColorStop(1, 'rgba(255, 226, 146, 0)');
+        ctx.fillStyle = rg;
+        ctx.fillRect(w - 26, this.horizonY, 26, h - this.horizonY);
+      }
+      if (g.top > 0.04) {
+        const tg = ctx.createLinearGradient(0, this.horizonY, 0, this.horizonY + 24);
+        tg.addColorStop(0, `rgba(255, 226, 146, ${(g.top * 0.55).toFixed(3)})`);
+        tg.addColorStop(1, 'rgba(255, 226, 146, 0)');
+        ctx.fillStyle = tg;
+        ctx.fillRect(0, this.horizonY, w, 24);
+      }
+      if (g.bottom > 0.04) {
+        const bg = ctx.createLinearGradient(0, h, 0, h - 24);
+        bg.addColorStop(0, `rgba(255, 226, 146, ${(g.bottom * 0.55).toFixed(3)})`);
+        bg.addColorStop(1, 'rgba(255, 226, 146, 0)');
+        ctx.fillStyle = bg;
+        ctx.fillRect(0, h - 24, w, 24);
       }
 
       // Subtle low hydration / damage vignette (keep bright daytime edges clean & sunny!)
