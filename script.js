@@ -483,23 +483,28 @@
         });
       }
 
-      // Guaranteed welcoming oasis near spawn
+      // Guaranteed welcoming oasis & scenic cacti/mesas near spawn
       if (isOrigin) {
         oases.push({
           id: 'oasis_origin',
-          x: 190,
-          y: -140,
+          x: 195,
+          y: -75,
           r: 68,
           shadeR: 120,
           palms: 3,
         });
         if (!this.collected.has('init_relic')) {
-          pickups.push({ id: 'init_relic', type: 'relic', x: -165, y: -120, r: 15, phase: rng() * 6 });
+          pickups.push({ id: 'init_relic', type: 'relic', x: -165, y: -90, r: 15, phase: rng() * 6 });
         }
         if (!this.collected.has('init_water')) {
           pickups.push({ id: 'init_water', type: 'water', x: -120, y: 120, r: 14, phase: rng() * 6 });
         }
-        obstacles.push({ kind: 'rock', x: -240, y: 40, r: 34, shadeR: 92, seed: rng() });
+        obstacles.push({ kind: 'rock', x: -245, y: 30, r: 36, shadeR: 96, seed: 0.21 });
+        obstacles.push({ kind: 'rock', x: 310, y: 80, r: 30, shadeR: 82, seed: 0.67 });
+        obstacles.push({ kind: 'cactus', x: -290, y: -60, r: 16, seed: 0.14, variant: 'saguaro', bloom: '#fb7185' });
+        obstacles.push({ kind: 'cactus', x: -95, y: -155, r: 15, seed: 0.42, variant: 'saguaro', bloom: '#fde047' });
+        obstacles.push({ kind: 'cactus', x: 105, y: 135, r: 17, seed: 0.78, variant: 'saguaro', bloom: '#fb7185' });
+        obstacles.push({ kind: 'cactus', x: -215, y: 155, r: 14, seed: 0.31, variant: 'pear', bloom: '#f97316' });
       } else if (rng() < 0.27) {
         const ox = baseX + randRange(rng, 140, CHUNK_SIZE - 140);
         const oy = baseY + randRange(rng, 140, CHUNK_SIZE - 140);
@@ -531,7 +536,8 @@
         obstacles.push({ kind: 'rock', x, y, r, shadeR: r * 2.5, seed: rng() });
       }
 
-      const cactusCount = isOrigin ? 2 : Math.floor(randRange(rng, 3, 7));
+      const cactusCount = isOrigin ? 2 : Math.floor(randRange(rng, 4, 8));
+      const bloomPalette = ['#fb7185', '#fde047', '#f472b6', '#fb923c', null];
       for (let i = 0; i < cactusCount; i++) {
         const x = baseX + randRange(rng, 55, CHUNK_SIZE - 55);
         const y = baseY + randRange(rng, 55, CHUNK_SIZE - 55);
@@ -544,7 +550,17 @@
             break;
           }
         }
-        if (!overlap) obstacles.push({ kind: 'cactus', x, y, r, seed: rng() });
+        if (!overlap) {
+          obstacles.push({
+            kind: 'cactus',
+            x,
+            y,
+            r,
+            seed: rng(),
+            variant: rng() < 0.72 ? 'saguaro' : 'pear',
+            bloom: bloomPalette[Math.floor(rng() * bloomPalette.length)],
+          });
+        }
       }
 
       // Collectibles (Water canteens, Dates, Solar Relics)
@@ -692,6 +708,28 @@
         alpha: 0.14 + Math.random() * 0.25,
       }));
 
+      // Scenic sky clouds & soaring birds
+      this.clouds = Array.from({ length: 7 }, (_, i) => ({
+        x: (i / 7) + Math.random() * 0.08,
+        y: 0.16 + Math.random() * 0.42,
+        scale: 0.7 + Math.random() * 0.75,
+        speed: 0.008 + Math.random() * 0.011,
+      }));
+      this.birds = Array.from({ length: 4 }, (_, i) => ({
+        x: 0.15 + i * 0.22,
+        y: 0.28 + Math.random() * 0.28,
+        speed: 0.02 + Math.random() * 0.016,
+        phase: Math.random() * Math.PI * 2,
+      }));
+      this.stars = Array.from({ length: 42 }, () => ({
+        x: Math.random(),
+        y: Math.random() * 0.78,
+        r: 0.8 + Math.random() * 1.6,
+        phase: Math.random() * Math.PI * 2,
+      }));
+      this.horizonY = 180;
+      this.playOriginY = 420;
+
       // Game state defaults
       this.bestScore = parseInt(localStorage.getItem('dune_drifter_best') || '0', 10) || 0;
       this.ui.menuBestScore.textContent = String(this.bestScore);
@@ -732,8 +770,8 @@
       this.camera.shakeMag = 0;
 
       // Time & weather
-      this.dayDuration = 72; // seconds per full day/night cycle
-      this.worldTime = this.dayDuration * 0.22; // start in crisp morning
+      this.dayDuration = 78; // seconds per full day/night cycle
+      this.worldTime = this.dayDuration * 0.36; // start in radiant bright sky daylight
       this.stormState = 'clear'; // 'clear' | 'warning' | 'active'
       this.stormTimer = 34;
       this.stormIntensity = 0;
@@ -902,11 +940,31 @@
 
     _updateAmbientMenu(dt) {
       this.elapsed += dt;
-      this.worldTime += dt * 1.6;
-      const orbitX = Math.cos(this.elapsed * 0.14) * 180;
-      const orbitY = Math.sin(this.elapsed * 0.11) * 110;
+      // Keep the title screen basking in a bright golden desert sky
+      this.worldTime = this.dayDuration * (0.37 + Math.sin(this.elapsed * 0.12) * 0.04);
+      const orbitX = Math.cos(this.elapsed * 0.16) * 140;
+      const orbitY = Math.sin(this.elapsed * 0.11) * 55;
       this.camera.follow(orbitX, orbitY, 0, 0, dt);
-      this._updateWindMotes(dt, 0.65);
+      this._updateWindMotes(dt, 0.55);
+      this._updateSkyLife(dt);
+    }
+
+    _updateSkyLife(dt) {
+      const stormBoost = 1 + this.stormIntensity * 2.2;
+      for (let i = 0; i < this.clouds.length; i++) {
+        const c = this.clouds[i];
+        c.x += c.speed * stormBoost * dt;
+        if (c.x > 1.2) c.x = -0.2;
+      }
+      for (let i = 0; i < this.birds.length; i++) {
+        const b = this.birds[i];
+        b.x += b.speed * dt;
+        b.phase += dt * 4.8;
+        if (b.x > 1.12) {
+          b.x = -0.12;
+          b.y = 0.24 + Math.random() * 0.3;
+        }
+      }
     }
 
     _updateWindMotes(dt, speedMult = 1) {
@@ -1191,6 +1249,7 @@
       this.camera.follow(p.x, p.y, p.vx, p.vy, dt);
       this.fx.update(dt);
       this._updateWindMotes(dt, 1);
+      this._updateSkyLife(dt);
     }
 
     _damagePlayer(amount, knockX, knockY, reason) {
@@ -1265,7 +1324,7 @@
     }
 
     // -------------------------------------------------------------------------
-    // Rendering Pipeline
+    // Rendering Pipeline (Bright Sky + Layered Mountains + Golden Dune World)
     // -------------------------------------------------------------------------
     _render() {
       const ctx = this.ctx;
@@ -1273,80 +1332,381 @@
       const h = this.viewH;
       const cam = this.camera;
 
-      // Base warm desert sand fill
-      ctx.fillStyle = '#d8a15d';
-      ctx.fillRect(0, 0, w, h);
+      // Panoramic horizon height adapts smoothly to portrait & landscape screens
+      const horizonY = Math.round(clamp(h * (w < h ? 0.24 : 0.27), 120, 250));
+      const playOriginX = w / 2;
+      const playOriginY = horizonY + (h - horizonY) * 0.52;
+      this.horizonY = horizonY;
+      this.playOriginY = playOriginY;
+
+      // 1. Bright desert sky, sun/moon, clouds, and parallax mountain ranges
+      this._renderSkyAndMountains(ctx, w, h, horizonY);
+
+      // 2. Golden sunlit desert floor clipped smoothly below the horizon
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(0, horizonY - 2, w, h - horizonY + 4);
+      ctx.clip();
+
+      const sandBase = ctx.createLinearGradient(0, horizonY, 0, h);
+      sandBase.addColorStop(0, '#f7d589');
+      sandBase.addColorStop(0.28, '#edb862');
+      sandBase.addColorStop(0.72, '#df9f49');
+      sandBase.addColorStop(1, '#c88435');
+      ctx.fillStyle = sandBase;
+      ctx.fillRect(0, horizonY - 2, w, h - horizonY + 4);
 
       // Enter world space
       ctx.save();
-      ctx.translate(w / 2 + cam.shakeX, h / 2 + cam.shakeY);
+      ctx.translate(playOriginX + cam.shakeX, playOriginY + cam.shakeY);
       ctx.scale(cam.zoom, cam.zoom);
       ctx.translate(-cam.x, -cam.y);
 
-      const halfWorldW = w / (2 * cam.zoom) + 120;
-      const halfWorldH = h / (2 * cam.zoom) + 120;
+      const halfWorldW = w / (2 * cam.zoom) + 140;
+      const halfWorldH = (h - horizonY) / cam.zoom + 160;
       const radiusChunks = Math.max(1, Math.ceil(Math.max(halfWorldW, halfWorldH) / CHUNK_SIZE));
       const chunks = this.world.getActiveChunks(cam.x, cam.y, radiusChunks);
 
-      // 1. Subtle sand dune background stripes
+      // Golden sand dune crests & shadow troughs
       this._renderGroundDunes(ctx, cam.x, cam.y, halfWorldW, halfWorldH);
 
-      // 2. Ground details & oasis pools
+      // Ground details & oasis pools
       for (const ch of chunks) this._renderChunkGround(ctx, ch);
 
-      // 3. Footprints
+      // Footprints
       this.fx.renderFootprints(ctx);
 
-      // 4. Shade zones (soft cool shadows under rocks & oases)
+      // Shade zones (soft cool shadows under rocks & oases)
       for (const ch of chunks) this._renderShadeZones(ctx, ch);
 
-      // 5. Collectibles
+      // Collectibles
       for (const ch of chunks) this._renderPickups(ctx, ch);
 
-      // 6. Enemies (scorpions below dust devils)
+      // Enemies (scorpions below dust devils)
       for (const ch of chunks) this._renderEnemies(ctx, ch, 'scorpion');
 
-      // 7. Player
+      // Player
       if (this.state !== 'menu') this._renderPlayer(ctx);
 
-      // 8. Obstacles (rocks, cacti) & oasis palm canopies
+      // Obstacles (rocks, upright blooming cacti) & oasis palm canopies
       for (const ch of chunks) this._renderObstaclesAndPalms(ctx, ch);
 
-      // 9. Dust devils (above player)
+      // Dust devils (above player)
       for (const ch of chunks) this._renderEnemies(ctx, ch, 'devil');
 
-      // 10. Particles & floating popups
+      // Particles & floating popups
       this.fx.renderParticles(ctx);
       this.fx.renderPopups(ctx);
 
       ctx.restore();
 
-      // 11. Screen-space atmosphere (day/night tint, sandstorm fog, wind motes, vignette)
-      this._renderAtmosphere(ctx, w, h);
+      // Soft golden atmospheric haze right where dunes meet the mountain horizon
+      const mistGrad = ctx.createLinearGradient(0, horizonY - 2, 0, horizonY + 64);
+      mistGrad.addColorStop(0, 'rgba(255, 232, 178, 0.72)');
+      mistGrad.addColorStop(0.45, 'rgba(252, 218, 146, 0.25)');
+      mistGrad.addColorStop(1, 'rgba(247, 213, 137, 0)');
+      ctx.fillStyle = mistGrad;
+      ctx.fillRect(0, horizonY - 2, w, 66);
+
+      ctx.restore();
+
+      // 3. Screen-space atmosphere (day/night tint, sandstorm fog, wind motes, vignette)
+      this._renderAtmosphere(ctx, w, h, playOriginX, playOriginY);
+    }
+
+    _renderSkyAndMountains(ctx, w, h, horizonY) {
+      const dayPhase = (this.worldTime % this.dayDuration) / this.dayDuration;
+      const nightFactor = clamp(Math.cos(dayPhase * Math.PI * 2) * 0.5 + 0.5, 0, 1);
+      const dayFactor = clamp(1 - nightFactor * 1.15, 0, 1);
+      const goldenFactor = clamp(
+        Math.exp(-Math.pow((dayPhase - 0.76) / 0.1, 2)) + Math.exp(-Math.pow((dayPhase - 0.23) / 0.09, 2)),
+        0,
+        1
+      );
+
+      const mixColor = (c1, c2, t) => {
+        const k = clamp(t, 0, 1);
+        return `rgb(${Math.round(lerp(c1[0], c2[0], k))}, ${Math.round(lerp(c1[1], c2[1], k))}, ${Math.round(lerp(c1[2], c2[2], k))})`;
+      };
+
+      // Radiant bright blue sky during day → warm coral-gold at dusk/dawn → deep indigo at night
+      let topRGB = [
+        lerp(14, 34, dayFactor),
+        lerp(24, 132, dayFactor),
+        lerp(62, 224, dayFactor),
+      ];
+      let midRGB = [
+        lerp(32, 108, dayFactor),
+        lerp(44, 198, dayFactor),
+        lerp(92, 248, dayFactor),
+      ];
+      let horRGB = [
+        lerp(62, 255, dayFactor),
+        lerp(56, 234, dayFactor),
+        lerp(98, 178, dayFactor),
+      ];
+
+      // Golden hour warmth blend
+      topRGB = [lerp(topRGB[0], 112, goldenFactor * 0.5), lerp(topRGB[1], 118, goldenFactor * 0.35), lerp(topRGB[2], 195, goldenFactor * 0.25)];
+      midRGB = [lerp(midRGB[0], 244, goldenFactor * 0.55), lerp(midRGB[1], 162, goldenFactor * 0.4), lerp(midRGB[2], 122, goldenFactor * 0.3)];
+      horRGB = [lerp(horRGB[0], 255, goldenFactor * 0.6), lerp(horRGB[1], 204, goldenFactor * 0.4), lerp(horRGB[2], 120, goldenFactor * 0.3)];
+
+      const skyGrad = ctx.createLinearGradient(0, 0, 0, horizonY + 18);
+      skyGrad.addColorStop(0, mixColor(topRGB, [186, 136, 78], this.stormIntensity * 0.55));
+      skyGrad.addColorStop(0.58, mixColor(midRGB, [206, 152, 86], this.stormIntensity * 0.62));
+      skyGrad.addColorStop(1, mixColor(horRGB, [218, 162, 92], this.stormIntensity * 0.68));
+      ctx.fillStyle = skyGrad;
+      ctx.fillRect(0, 0, w, horizonY + 24);
+
+      // Subtle stars at night
+      if (nightFactor > 0.25) {
+        const starAlpha = (nightFactor - 0.25) * (1 - this.stormIntensity) * 1.1;
+        ctx.fillStyle = '#fff9db';
+        for (const s of this.stars) {
+          const twinkle = 0.55 + 0.45 * Math.sin(this.elapsed * 2.4 + s.phase);
+          ctx.globalAlpha = clamp(starAlpha * twinkle, 0, 1);
+          ctx.beginPath();
+          ctx.arc(s.x * w, s.y * horizonY, s.r, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        ctx.globalAlpha = 1;
+      }
+
+      // Radiant Sun arcing across the bright sky (and crescent moon at night)
+      const sunProgress = clamp((dayPhase - 0.16) / 0.68, 0, 1);
+      const sunVisible = dayPhase > 0.14 && dayPhase < 0.86;
+      if (sunVisible) {
+        const sx = lerp(w * 0.16, w * 0.84, sunProgress);
+        const sy = horizonY * (0.76 - Math.sin(sunProgress * Math.PI) * 0.52);
+        const sunFade = clamp(1 - this.stormIntensity * 0.72, 0.2, 1);
+
+        // Outer radiant halo
+        const halo = ctx.createRadialGradient(sx, sy, 12, sx, sy, horizonY * 0.88);
+        halo.addColorStop(0, `rgba(255, 252, 224, ${(0.88 * sunFade).toFixed(3)})`);
+        halo.addColorStop(0.22, `rgba(255, 232, 152, ${(0.45 * sunFade).toFixed(3)})`);
+        halo.addColorStop(0.55, `rgba(255, 206, 118, ${(0.16 * sunFade).toFixed(3)})`);
+        halo.addColorStop(1, 'rgba(255, 206, 118, 0)');
+        ctx.fillStyle = halo;
+        ctx.beginPath();
+        ctx.arc(sx, sy, horizonY * 0.88, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Crisp sun disc
+        ctx.fillStyle = `rgba(255, 250, 220, ${(0.98 * sunFade).toFixed(3)})`;
+        ctx.beginPath();
+        ctx.arc(sx, sy, clamp(horizonY * 0.15, 18, 32), 0, Math.PI * 2);
+        ctx.fill();
+      } else {
+        // Crescent Moon at night
+        const mx = w * 0.72;
+        const my = horizonY * 0.34;
+        const mr = clamp(horizonY * 0.11, 12, 22);
+        ctx.fillStyle = 'rgba(236, 245, 255, 0.9)';
+        ctx.beginPath();
+        ctx.arc(mx, my, mr, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = mixColor(topRGB, midRGB, 0.35);
+        ctx.beginPath();
+        ctx.arc(mx + mr * 0.42, my - mr * 0.16, mr * 0.86, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      // Soft drifting bright desert clouds
+      const cloudAlpha = lerp(0.22, 0.76, dayFactor) * (1 - this.stormIntensity * 0.5);
+      ctx.fillStyle = goldenFactor > 0.35
+        ? `rgba(255, 224, 186, ${cloudAlpha.toFixed(3)})`
+        : `rgba(255, 255, 255, ${cloudAlpha.toFixed(3)})`;
+      for (const c of this.clouds) {
+        const cx = ((c.x - this.camera.x * 0.00004) % 1.4 + 1.4) % 1.4 - 0.2;
+        const x = cx * w;
+        const y = c.y * horizonY;
+        const sc = c.scale * clamp(horizonY / 190, 0.72, 1.2);
+        ctx.beginPath();
+        ctx.arc(x, y, 16 * sc, 0, Math.PI * 2);
+        ctx.arc(x + 18 * sc, y - 6 * sc, 21 * sc, 0, Math.PI * 2);
+        ctx.arc(x + 42 * sc, y - 2 * sc, 17 * sc, 0, Math.PI * 2);
+        ctx.arc(x + 56 * sc, y + 4 * sc, 12 * sc, 0, Math.PI * 2);
+        ctx.arc(x - 16 * sc, y + 4 * sc, 11 * sc, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      // Distant soaring desert birds
+      if (dayFactor > 0.35 && this.stormIntensity < 0.4) {
+        ctx.strokeStyle = 'rgba(72, 48, 34, 0.42)';
+        ctx.lineWidth = 1.6;
+        ctx.lineCap = 'round';
+        for (const b of this.birds) {
+          const bx = b.x * w;
+          const by = b.y * horizonY + Math.sin(b.phase * 0.5) * 4;
+          const flap = Math.sin(b.phase) * 4.5;
+          ctx.beginPath();
+          ctx.moveTo(bx - 7, by - flap);
+          ctx.quadraticCurveTo(bx - 3, by - 2, bx, by);
+          ctx.quadraticCurveTo(bx + 3, by - 2, bx + 7, by - flap);
+          ctx.stroke();
+        }
+      }
+
+      // Parallax Mountain Range 1: Far hazy blue-violet peaks & mesas
+      this._drawMountainLayer(
+        ctx,
+        w,
+        horizonY,
+        this.camera.x * 0.045,
+        0.58,
+        0.24,
+        1.1,
+        mixColor([72, 74, 112], [186, 152, 168], dayFactor),
+        mixColor([102, 92, 130], [238, 198, 166], dayFactor),
+        0.92
+      );
+
+      // Parallax Mountain Range 2: Warm sunlit terracotta desert ridges & flat-top mesas
+      this._drawMountainLayer(
+        ctx,
+        w,
+        horizonY + 2,
+        this.camera.x * 0.095,
+        0.4,
+        0.2,
+        2.3,
+        mixColor([84, 52, 48], [198, 112, 68], dayFactor),
+        mixColor([118, 72, 56], [244, 174, 108], dayFactor),
+        0.98
+      );
+
+      // Parallax Mega-Dunes 3: Sweeping golden-amber rolling dunes meeting the world
+      const duneShift = this.camera.x * 0.16;
+      const duneBaseGrad = ctx.createLinearGradient(0, horizonY - 38, 0, horizonY + 12);
+      duneBaseGrad.addColorStop(0, mixColor([112, 74, 42], [248, 206, 118], dayFactor));
+      duneBaseGrad.addColorStop(1, mixColor([92, 58, 32], [242, 196, 110], dayFactor));
+      ctx.fillStyle = duneBaseGrad;
+      ctx.beginPath();
+      ctx.moveTo(0, horizonY + 16);
+      const step = 28;
+      for (let x = 0; x <= w + step; x += step) {
+        const wx = x + duneShift;
+        const crest =
+          Math.sin(wx * 0.0052) * horizonY * 0.13 +
+          Math.sin(wx * 0.011 + 1.4) * horizonY * 0.055 +
+          Math.cos(wx * 0.0028) * horizonY * 0.04;
+        ctx.lineTo(x, horizonY - 12 - crest);
+      }
+      ctx.lineTo(w, horizonY + 16);
+      ctx.closePath();
+      ctx.fill();
+
+      // Sunlit golden ridge highlight along the mega-dunes
+      ctx.strokeStyle = `rgba(255, 240, 186, ${(0.25 + dayFactor * 0.55).toFixed(3)})`;
+      ctx.lineWidth = 2.2;
+      ctx.beginPath();
+      for (let x = 0; x <= w + step; x += step) {
+        const wx = x + duneShift;
+        const crest =
+          Math.sin(wx * 0.0052) * horizonY * 0.13 +
+          Math.sin(wx * 0.011 + 1.4) * horizonY * 0.055 +
+          Math.cos(wx * 0.0028) * horizonY * 0.04;
+        const y = horizonY - 12 - crest;
+        if (x === 0) ctx.moveTo(x, y);
+        else ctx.lineTo(x, y);
+      }
+      ctx.stroke();
+    }
+
+    _drawMountainLayer(ctx, w, horizonY, scrollX, heightRatio, ampRatio, freqMult, shadowColor, sunlitColor, alpha) {
+      ctx.save();
+      ctx.globalAlpha = alpha;
+      const step = 26;
+      const pts = [];
+      for (let x = -step; x <= w + step; x += step) {
+        const wx = x + scrollX;
+        let hNorm =
+          Math.abs(Math.sin(wx * 0.0022 * freqMult + 0.6)) * 0.62 +
+          Math.abs(Math.sin(wx * 0.0051 * freqMult + 2.1)) * 0.28 +
+          Math.sin(wx * 0.0095 * freqMult) * 0.1;
+        // Occasional classic desert flat-top mesa silhouette
+        hNorm = Math.min(hNorm, 0.72);
+        const y = horizonY - (horizonY * heightRatio * 0.22 + hNorm * horizonY * ampRatio * 2.2);
+        pts.push({ x, y });
+      }
+
+      // Main silhouette
+      ctx.fillStyle = shadowColor;
+      ctx.beginPath();
+      ctx.moveTo(0, horizonY + 12);
+      for (const pt of pts) ctx.lineTo(pt.x, pt.y);
+      ctx.lineTo(w, horizonY + 12);
+      ctx.closePath();
+      ctx.fill();
+
+      // Sunlit west-facing mountain slopes (creates dramatic 3D ridge lighting!)
+      ctx.fillStyle = sunlitColor;
+      for (let i = 0; i < pts.length - 1; i++) {
+        const a = pts[i];
+        const b = pts[i + 1];
+        if (b.y < a.y) {
+          ctx.beginPath();
+          ctx.moveTo(a.x, a.y);
+          ctx.lineTo(b.x, b.y);
+          ctx.lineTo(b.x + 12, horizonY + 6);
+          ctx.lineTo(a.x, horizonY + 6);
+          ctx.closePath();
+          ctx.fill();
+        }
+      }
+      ctx.restore();
     }
 
     _renderGroundDunes(ctx, cx, cy, hw, hh) {
-      const band = 140;
+      const band = 136;
       const startY = Math.floor((cy - hh) / band) * band;
       const endY = cy + hh;
       const leftX = cx - hw;
       const rightX = cx + hw;
 
-      ctx.fillStyle = 'rgba(246, 214, 155, 0.22)';
       for (let y = startY; y <= endY; y += band) {
+        // Warm amber shadow slope beneath each dune ridge
+        ctx.fillStyle = 'rgba(182, 114, 38, 0.16)';
         ctx.beginPath();
-        ctx.moveTo(leftX, y);
-        for (let x = leftX; x <= rightX + 180; x += 180) {
-          const wave = Math.sin(x * 0.0045 + y * 0.012) * 26;
-          ctx.lineTo(x, y + wave);
+        ctx.moveTo(leftX, y + 6);
+        for (let x = leftX; x <= rightX + 140; x += 140) {
+          const wave = Math.sin(x * 0.0042 + y * 0.011) * 28 + Math.cos(x * 0.009 - y * 0.004) * 9;
+          ctx.lineTo(x, y + 6 + wave);
         }
-        ctx.lineTo(rightX, y + 66);
-        for (let x = rightX; x >= leftX - 180; x -= 180) {
-          const wave = Math.sin(x * 0.0045 + y * 0.012) * 26;
-          ctx.lineTo(x, y + 60 + wave);
+        ctx.lineTo(rightX, y + 68);
+        for (let x = rightX; x >= leftX - 140; x -= 140) {
+          const wave = Math.sin(x * 0.0042 + y * 0.011) * 28 + Math.cos(x * 0.009 - y * 0.004) * 9;
+          ctx.lineTo(x, y + 64 + wave);
         }
         ctx.closePath();
         ctx.fill();
+
+        // Bright golden sunlit crest on top of each dune wave
+        ctx.fillStyle = 'rgba(255, 232, 166, 0.28)';
+        ctx.beginPath();
+        ctx.moveTo(leftX, y);
+        for (let x = leftX; x <= rightX + 140; x += 140) {
+          const wave = Math.sin(x * 0.0042 + y * 0.011) * 28 + Math.cos(x * 0.009 - y * 0.004) * 9;
+          ctx.lineTo(x, y + wave);
+        }
+        ctx.lineTo(rightX, y + 26);
+        for (let x = rightX; x >= leftX - 140; x -= 140) {
+          const wave = Math.sin(x * 0.0042 + y * 0.011) * 28 + Math.cos(x * 0.009 - y * 0.004) * 9;
+          ctx.lineTo(x, y + 24 + wave);
+        }
+        ctx.closePath();
+        ctx.fill();
+
+        // Crisp shimmering highlight ridge line
+        ctx.strokeStyle = 'rgba(255, 245, 204, 0.36)';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        for (let x = leftX; x <= rightX + 140; x += 140) {
+          const wave = Math.sin(x * 0.0042 + y * 0.011) * 28 + Math.cos(x * 0.009 - y * 0.004) * 9;
+          if (x === leftX) ctx.moveTo(x, y + wave);
+          else ctx.lineTo(x, y + wave);
+        }
+        ctx.stroke();
       }
     }
 
@@ -1560,64 +1920,168 @@
         ctx.save();
         ctx.translate(ob.x, ob.y);
         if (ob.kind === 'rock') {
-          // Sandstone boulder
-          ctx.fillStyle = 'rgba(35, 20, 10, 0.3)';
+          // Layered sandstone mesa boulder with warm sunlit top & cast shadow
+          ctx.fillStyle = 'rgba(84, 44, 14, 0.26)';
           ctx.beginPath();
-          ctx.ellipse(6, 8, ob.r * 1.02, ob.r * 0.88, 0, 0, Math.PI * 2);
+          ctx.ellipse(10, 11, ob.r * 1.15, ob.r * 0.78, 0.14, 0, Math.PI * 2);
           ctx.fill();
 
-          ctx.fillStyle = '#9c5a34';
-          ctx.strokeStyle = '#633419';
-          ctx.lineWidth = 2.5;
-          ctx.beginPath();
           const pts = 7;
-          for (let i = 0; i < pts; i++) {
-            const a = (i / pts) * Math.PI * 2 + ob.seed * 6;
-            const rad = ob.r * (0.82 + 0.24 * Math.sin(i * 2.3 + ob.seed * 10));
-            const px = Math.cos(a) * rad;
-            const py = Math.sin(a) * rad;
-            if (i === 0) ctx.moveTo(px, py);
-            else ctx.lineTo(px, py);
-          }
-          ctx.closePath();
+          const buildPoly = (scale, ox, oy) => {
+            ctx.beginPath();
+            for (let i = 0; i < pts; i++) {
+              const a = (i / pts) * Math.PI * 2 + ob.seed * 6;
+              const rad = ob.r * scale * (0.84 + 0.22 * Math.sin(i * 2.3 + ob.seed * 10));
+              const px = ox + Math.cos(a) * rad;
+              const py = oy + Math.sin(a) * rad * 0.86;
+              if (i === 0) ctx.moveTo(px, py);
+              else ctx.lineTo(px, py);
+            }
+            ctx.closePath();
+          };
+
+          // Terracotta base cliff
+          buildPoly(1.0, 0, 2);
+          ctx.fillStyle = '#a8572c';
           ctx.fill();
+          ctx.strokeStyle = '#6c3416';
+          ctx.lineWidth = 2.2;
           ctx.stroke();
 
-          // Warm sunlit top highlight
-          ctx.fillStyle = 'rgba(246, 204, 146, 0.32)';
+          // Mid strata ridge
+          buildPoly(0.84, -1, -5);
+          ctx.fillStyle = '#c87139';
+          ctx.fill();
+
+          // Sunlit flat sandstone top
+          buildPoly(0.62, -2.5, -10);
+          ctx.fillStyle = '#e69b57';
+          ctx.fill();
+          ctx.fillStyle = 'rgba(255, 232, 184, 0.35)';
           ctx.beginPath();
-          ctx.arc(-ob.r * 0.24, -ob.r * 0.22, ob.r * 0.45, 0, Math.PI * 2);
+          ctx.arc(-ob.r * 0.18, -11, ob.r * 0.28, 0, Math.PI * 2);
           ctx.fill();
         } else {
-          // Saguaro Cactus
-          ctx.fillStyle = 'rgba(30, 18, 8, 0.28)';
+          // 2.5D Upright Desert Cactus (Saguaro or Prickly Pear)
+          const variant = ob.variant || 'saguaro';
+          // Directional cast shadow stretched from the bright sun
+          ctx.fillStyle = 'rgba(92, 50, 16, 0.25)';
           ctx.beginPath();
-          ctx.ellipse(5, 7, ob.r * 1.1, ob.r * 0.72, 0, 0, Math.PI * 2);
+          ctx.ellipse(14, 10, ob.r * 1.45, ob.r * 0.56, 0.28, 0, Math.PI * 2);
           ctx.fill();
 
-          ctx.fillStyle = '#2e6f40';
-          ctx.strokeStyle = '#1b4326';
-          ctx.lineWidth = 2;
-          ctx.beginPath();
-          ctx.arc(0, 0, ob.r, 0, Math.PI * 2);
-          ctx.fill();
-          ctx.stroke();
+          if (variant === 'pear') {
+            // Prickly Pear pad cluster
+            const pads = [
+              { x: -10, y: -4, rx: 10, ry: 12, rot: -0.35 },
+              { x: 10, y: -5, rx: 10, ry: 12, rot: 0.38 },
+              { x: 0, y: -12, rx: 11, ry: 13, rot: 0 },
+              { x: 0, y: 1, rx: 11, ry: 11, rot: 0.05 },
+            ];
+            for (const pad of pads) {
+              ctx.save();
+              ctx.translate(pad.x, pad.y);
+              ctx.rotate(pad.rot);
+              ctx.fillStyle = '#317d42';
+              ctx.strokeStyle = '#1d4f28';
+              ctx.lineWidth = 2;
+              ctx.beginPath();
+              ctx.ellipse(0, 0, pad.rx, pad.ry, 0, 0, Math.PI * 2);
+              ctx.fill();
+              ctx.stroke();
 
-          // Arms
-          const armA = ob.seed * Math.PI * 2;
-          for (let s = -1; s <= 1; s += 2) {
-            const ax = Math.cos(armA + s * 1.5) * ob.r * 0.9;
-            const ay = Math.sin(armA + s * 1.5) * ob.r * 0.9;
+              ctx.fillStyle = 'rgba(134, 214, 128, 0.35)';
+              ctx.beginPath();
+              ctx.ellipse(-2.5, -3, pad.rx * 0.45, pad.ry * 0.48, 0, 0, Math.PI * 2);
+              ctx.fill();
+              ctx.restore();
+            }
+            if (ob.bloom) {
+              ctx.fillStyle = ob.bloom;
+              ctx.beginPath();
+              ctx.arc(-8, -16, 4.2, 0, Math.PI * 2);
+              ctx.arc(8, -15, 3.8, 0, Math.PI * 2);
+              ctx.fill();
+              ctx.fillStyle = '#fef08a';
+              ctx.beginPath();
+              ctx.arc(-8, -16, 1.6, 0, Math.PI * 2);
+              ctx.arc(8, -15, 1.4, 0, Math.PI * 2);
+              ctx.fill();
+            }
+          } else {
+            // Classic Tall Saguaro Cactus with curving arms & vertical ribs
+            const h = ob.r * 2.5 + (ob.seed * 12);
+            const trunkW = Math.max(9, ob.r * 0.62);
+            const flip = ob.seed > 0.5 ? 1 : -1;
+
+            // Left & right arms
+            ctx.lineCap = 'round';
+            ctx.lineJoin = 'round';
+            const drawArm = (side, attachY, outX, upY) => {
+              // Dark outline
+              ctx.strokeStyle = '#1b4726';
+              ctx.lineWidth = trunkW * 0.78 + 3.6;
+              ctx.beginPath();
+              ctx.moveTo(0, -attachY);
+              ctx.quadraticCurveTo(side * outX, -attachY, side * outX, -attachY - upY);
+              ctx.stroke();
+              // Main sunlit green fill
+              ctx.strokeStyle = '#2f7f42';
+              ctx.lineWidth = trunkW * 0.78;
+              ctx.beginPath();
+              ctx.moveTo(0, -attachY);
+              ctx.quadraticCurveTo(side * outX, -attachY, side * outX, -attachY - upY);
+              ctx.stroke();
+              // Bright highlight rib
+              ctx.strokeStyle = '#5bb86b';
+              ctx.lineWidth = 2.4;
+              ctx.beginPath();
+              ctx.moveTo(side * 2, -attachY - 1);
+              ctx.quadraticCurveTo(side * (outX - 2), -attachY - 2, side * (outX - 2), -attachY - upY);
+              ctx.stroke();
+            };
+
+            drawArm(-flip, h * 0.42, ob.r * 1.15, h * 0.28);
+            drawArm(flip, h * 0.55, ob.r * 1.0, h * 0.22);
+
+            // Main vertical trunk
+            ctx.strokeStyle = '#1b4726';
+            ctx.lineWidth = trunkW + 4;
             ctx.beginPath();
-            ctx.arc(ax, ay, ob.r * 0.48, 0, Math.PI * 2);
-            ctx.fill();
+            ctx.moveTo(0, 4);
+            ctx.lineTo(0, -h + 6);
             ctx.stroke();
+
+            ctx.strokeStyle = '#2f7f42';
+            ctx.lineWidth = trunkW;
+            ctx.beginPath();
+            ctx.moveTo(0, 4);
+            ctx.lineTo(0, -h + 6);
+            ctx.stroke();
+
+            // Sunlit left rib highlight
+            ctx.strokeStyle = '#62c272';
+            ctx.lineWidth = 3;
+            ctx.beginPath();
+            ctx.moveTo(-trunkW * 0.2, 2);
+            ctx.lineTo(-trunkW * 0.2, -h + 8);
+            ctx.stroke();
+
+            // Blooming desert flower crown!
+            if (ob.bloom) {
+              ctx.fillStyle = ob.bloom;
+              for (let p = 0; p < 5; p++) {
+                const pa = (p / 5) * Math.PI * 2;
+                ctx.beginPath();
+                ctx.arc(Math.cos(pa) * 3.8, -h + 2 + Math.sin(pa) * 3.2, 3, 0, Math.PI * 2);
+                ctx.fill();
+              }
+              ctx.fillStyle = '#fef08a';
+              ctx.beginPath();
+              ctx.arc(0, -h + 2, 2.4, 0, Math.PI * 2);
+              ctx.fill();
+            }
           }
-          // Lighter ribs highlight
-          ctx.fillStyle = '#53a665';
-          ctx.beginPath();
-          ctx.arc(-2, -2, ob.r * 0.42, 0, Math.PI * 2);
-          ctx.fill();
         }
         ctx.restore();
       }
@@ -1723,25 +2187,25 @@
       }
     }
 
-    _renderAtmosphere(ctx, w, h) {
+    _renderAtmosphere(ctx, w, h, playOriginX = w / 2, playOriginY = h / 2) {
       const dayPhase = (this.worldTime % this.dayDuration) / this.dayDuration;
 
       // Calculate smooth night & golden-hour tint
       const nightFactor = clamp(Math.cos(dayPhase * Math.PI * 2) * 0.5 + 0.5, 0, 1);
-      const duskFactor = Math.exp(-Math.pow((dayPhase - 0.78) / 0.11, 2)) + Math.exp(-Math.pow((dayPhase - 0.2) / 0.1, 2));
+      const duskFactor = Math.exp(-Math.pow((dayPhase - 0.76) / 0.1, 2)) + Math.exp(-Math.pow((dayPhase - 0.23) / 0.09, 2));
 
-      if (duskFactor > 0.05) {
-        ctx.fillStyle = `rgba(217, 94, 24, ${(duskFactor * 0.18).toFixed(3)})`;
+      if (duskFactor > 0.08) {
+        ctx.fillStyle = `rgba(235, 118, 32, ${(duskFactor * 0.14).toFixed(3)})`;
         ctx.fillRect(0, 0, w, h);
       }
 
       // Cool indigo night overlay with warm lantern glow centered on player
-      if (nightFactor > 0.15) {
-        const px = (this.player.x - this.camera.x) * this.camera.zoom + w / 2;
-        const py = (this.player.y - this.camera.y) * this.camera.zoom + h / 2;
+      if (nightFactor > 0.18) {
+        const px = (this.player.x - this.camera.x) * this.camera.zoom + playOriginX;
+        const py = (this.player.y - this.camera.y) * this.camera.zoom + playOriginY;
         const lanternR = Math.min(w, h) * 0.42;
         const grad = ctx.createRadialGradient(px, py, lanternR * 0.12, px, py, lanternR * 1.35);
-        const maxAlpha = (nightFactor - 0.15) * 0.72;
+        const maxAlpha = (nightFactor - 0.18) * 0.68;
         grad.addColorStop(0, 'rgba(255, 200, 110, 0.06)');
         grad.addColorStop(0.55, `rgba(18, 22, 48, ${(maxAlpha * 0.55).toFixed(3)})`);
         grad.addColorStop(1, `rgba(12, 16, 38, ${maxAlpha.toFixed(3)})`);
@@ -1765,7 +2229,7 @@
         const m = this.windMotes[i];
         const mx = m.x * w;
         const my = m.y * h;
-        ctx.strokeStyle = `rgba(255, 232, 186, ${(m.alpha * (0.6 + this.stormIntensity * 1.4)).toFixed(3)})`;
+        ctx.strokeStyle = `rgba(255, 240, 198, ${(m.alpha * (0.55 + this.stormIntensity * 1.4)).toFixed(3)})`;
         ctx.lineWidth = m.size;
         ctx.beginPath();
         ctx.moveTo(mx, my);
@@ -1773,21 +2237,18 @@
         ctx.stroke();
       }
 
-      // Low hydration / damage vignette
+      // Subtle low hydration / damage vignette (keep bright daytime edges clean & sunny!)
       const dangerAlpha =
         this.state === 'playing'
-          ? clamp((28 - this.player.water) / 28, 0, 1) * 0.32 + clamp((35 - this.player.health) / 35, 0, 1) * 0.25
+          ? clamp((28 - this.player.water) / 28, 0, 1) * 0.34 + clamp((35 - this.player.health) / 35, 0, 1) * 0.26
           : 0;
-      const vig = ctx.createRadialGradient(w / 2, h / 2, Math.min(w, h) * 0.35, w / 2, h / 2, Math.max(w, h) * 0.72);
-      vig.addColorStop(0, 'rgba(0,0,0,0)');
-      vig.addColorStop(
-        1,
-        dangerAlpha > 0.04
-          ? `rgba(155, 28, 28, ${(0.22 + dangerAlpha).toFixed(3)})`
-          : 'rgba(30, 16, 6, 0.28)'
-      );
-      ctx.fillStyle = vig;
-      ctx.fillRect(0, 0, w, h);
+      if (dangerAlpha > 0.03) {
+        const vig = ctx.createRadialGradient(w / 2, h / 2, Math.min(w, h) * 0.35, w / 2, h / 2, Math.max(w, h) * 0.72);
+        vig.addColorStop(0, 'rgba(0,0,0,0)');
+        vig.addColorStop(1, `rgba(155, 28, 28, ${(0.18 + dangerAlpha).toFixed(3)})`);
+        ctx.fillStyle = vig;
+        ctx.fillRect(0, 0, w, h);
+      }
     }
   }
 
