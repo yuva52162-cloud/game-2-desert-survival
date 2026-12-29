@@ -751,7 +751,16 @@
         vx: 0,
         vy: 0,
         r: 15,
-        angle: -Math.PI / 4,
+        angle: 0,
+        facing: 1, // 1 = right, -1 = left
+        animState: 'idle', // 'idle' | 'walk' | 'run' | 'dash'
+        animTime: 0,
+        speedNorm: 0, // smoothed 0..1 movement intensity
+        lean: 0, // smoothed torso lean
+        scarfPhase: 0,
+        blinkTimer: 2.8,
+        blinking: false,
+        dustTimer: 0,
         health: 100,
         water: 100,
         stamina: 100,
@@ -942,11 +951,24 @@
       this.elapsed += dt;
       // Keep the title screen basking in a bright golden desert sky
       this.worldTime = this.dayDuration * (0.37 + Math.sin(this.elapsed * 0.12) * 0.04);
-      const orbitX = Math.cos(this.elapsed * 0.16) * 140;
-      const orbitY = Math.sin(this.elapsed * 0.11) * 55;
+      const orbitX = Math.cos(this.elapsed * 0.16) * 85;
+      const orbitY = Math.sin(this.elapsed * 0.11) * 32;
       this.camera.follow(orbitX, orbitY, 0, 0, dt);
       this._updateWindMotes(dt, 0.55);
       this._updateSkyLife(dt);
+
+      // Animate explorer in calm idle pose on the title screen
+      const p = this.player;
+      p.animState = 'idle';
+      p.animTime += dt * 2.6;
+      p.scarfPhase += dt * 4.5;
+      p.speedNorm = 0;
+      p.lean = 0;
+      p.blinkTimer -= dt;
+      if (p.blinkTimer <= 0) {
+        p.blinking = !p.blinking;
+        p.blinkTimer = p.blinking ? 0.14 : 2.6 + Math.random() * 2.4;
+      }
     }
 
     _updateSkyLife(dt) {
@@ -1084,15 +1106,62 @@
       const actualSpeed = Math.hypot(p.vx, p.vy);
       if (actualSpeed > 22) {
         p.angle = Math.atan2(p.vy, p.vx);
+        if (Math.abs(p.vx) > 12) p.facing = p.vx >= 0 ? 1 : -1;
         p.bobPhase += dt * (wantsSprint ? 15 : 10);
         p.stepDist += actualSpeed * dt;
-        if (p.stepDist >= 26) {
+        if (p.stepDist >= (wantsSprint ? 22 : 26)) {
           p.stepDist = 0;
           p.stepSide *= -1;
           const sideX = -Math.sin(p.angle) * 5 * p.stepSide;
           const sideY = Math.cos(p.angle) * 5 * p.stepSide;
-          this.fx.spawnFootprint(p.x + sideX, p.y + sideY, p.angle);
+          this.fx.spawnFootprint(p.x + sideX, p.y + 10 + sideY * 0.35, p.angle);
         }
+      }
+
+      // Explorer Animation State Machine: idle / walk / run / dash
+      let targetLean = 0;
+      let targetSpeedNorm = 0;
+      if (p.dashTimer > 0) {
+        p.animState = 'dash';
+        p.animTime += dt * 18;
+        p.scarfPhase += dt * 22;
+        targetLean = 0.36;
+        targetSpeedNorm = 1;
+      } else if (actualSpeed > 215 || (wantsSprint && actualSpeed > 130)) {
+        p.animState = 'run';
+        p.animTime += dt * 14.5;
+        p.scarfPhase += dt * 15;
+        targetLean = 0.22;
+        targetSpeedNorm = 1;
+        p.dustTimer -= dt;
+        if (p.dustTimer <= 0) {
+          p.dustTimer = 0.085;
+          this.fx.spawnBurst(p.x - p.facing * 8, p.y + 12, 2, 'rgba(246, 214, 152, 0.85)', 12, 42, 2.5, 5, 0.22, 0.42);
+        }
+      } else if (actualSpeed > 22) {
+        p.animState = 'walk';
+        p.animTime += dt * (7.2 + clamp(actualSpeed / 65, 0, 3.2));
+        p.scarfPhase += dt * 9.5;
+        targetLean = 0.07;
+        targetSpeedNorm = clamp(actualSpeed / 192, 0.2, 0.72);
+        p.dustTimer = 0.06;
+      } else {
+        p.animState = 'idle';
+        p.animTime += dt * 2.6;
+        p.scarfPhase += dt * (4.2 + this.stormIntensity * 9);
+        targetLean = 0;
+        targetSpeedNorm = 0;
+        p.dustTimer = 0.05;
+      }
+      const animSmooth = 1 - Math.exp(-12 * dt);
+      p.lean = lerp(p.lean, targetLean, animSmooth);
+      p.speedNorm = lerp(p.speedNorm, targetSpeedNorm, animSmooth);
+
+      // Natural eye blink timer
+      p.blinkTimer -= dt;
+      if (p.blinkTimer <= 0) {
+        p.blinking = !p.blinking;
+        p.blinkTimer = p.blinking ? 0.13 : 2.5 + Math.random() * 2.6;
       }
 
       // Track exploration distance for score
@@ -1316,7 +1385,7 @@
     _updateDebug() {
       const p = this.player;
       this.ui.debugBadge.textContent =
-        `FPS: ${this.fps}\n` +
+        `FPS: ${this.fps}  Anim: ${p.animState}\n` +
         `Viewport: ${this.viewW}x${this.viewH} @${this.dpr.toFixed(1)}x\n` +
         `Zoom: ${this.camera.zoom.toFixed(2)}\n` +
         `Pos: ${Math.round(p.x)}, ${Math.round(p.y)}\n` +
@@ -1385,8 +1454,8 @@
       // Enemies (scorpions below dust devils)
       for (const ch of chunks) this._renderEnemies(ctx, ch, 'scorpion');
 
-      // Player
-      if (this.state !== 'menu') this._renderPlayer(ctx);
+      // Player (always rendered so the live idle animation shines on the menu too!)
+      this._renderPlayer(ctx);
 
       // Obstacles (rocks, upright blooming cacti) & oasis palm canopies
       for (const ch of chunks) this._renderObstaclesAndPalms(ctx, ch);
@@ -1856,6 +1925,73 @@
 
     _renderPlayer(ctx) {
       const p = this.player;
+      const state = p.animState;
+      const t = p.animTime;
+      const facing = p.facing >= 0 ? 1 : -1;
+
+      // Compute per-state kinematics (idle, walk, run, dash)
+      let bobY = 0;
+      let breath = 0;
+      let legA = 0;
+      let legB = 0;
+      let liftA = 0;
+      let liftB = 0;
+      let armA = 0;
+      let armB = 0;
+      let armBend = 0;
+      let headNod = 0;
+      let scarfStretch = 1;
+      let shadowScale = 1;
+
+      if (state === 'idle') {
+        breath = Math.sin(t) * 1.4;
+        bobY = breath * 0.6;
+        armA = Math.sin(t * 0.85) * 0.08 + 0.08;
+        armB = -Math.sin(t * 0.85) * 0.06 - 0.06;
+        headNod = Math.sin(t * 0.5) * 0.04;
+        scarfStretch = 0.85 + this.stormIntensity * 0.9;
+        shadowScale = 1 - breath * 0.025;
+      } else if (state === 'walk') {
+        const s = Math.sin(t);
+        bobY = -Math.abs(s) * 2.8;
+        legA = s * 0.52;
+        legB = -s * 0.52;
+        liftA = Math.max(0, Math.cos(t)) * 3.5;
+        liftB = Math.max(0, -Math.cos(t)) * 3.5;
+        armA = -s * 0.45;
+        armB = s * 0.45;
+        armBend = 0.25;
+        headNod = Math.sin(t * 2) * 0.035;
+        scarfStretch = 1.15;
+        shadowScale = 0.95 + Math.abs(s) * 0.08;
+      } else if (state === 'run') {
+        const s = Math.sin(t);
+        bobY = -Math.abs(s) * 5.2;
+        legA = s * 0.92;
+        legB = -s * 0.92;
+        liftA = Math.max(0, Math.cos(t)) * 6.8;
+        liftB = Math.max(0, -Math.cos(t)) * 6.8;
+        armA = -s * 0.88;
+        armB = s * 0.88;
+        armBend = 0.85;
+        headNod = Math.sin(t * 2) * 0.06;
+        scarfStretch = 1.55;
+        shadowScale = 0.84 + Math.abs(s) * 0.16;
+      } else {
+        // dash lunge
+        bobY = -4.5;
+        legA = 0.95;
+        legB = -0.82;
+        liftA = 5;
+        liftB = 3;
+        armA = -0.95;
+        armB = 0.65;
+        armBend = 0.7;
+        headNod = 0.12;
+        scarfStretch = 1.95;
+        shadowScale = 0.78;
+      }
+
       ctx.save();
       ctx.translate(p.x, p.y);
 
@@ -1863,56 +1999,245 @@
         ctx.globalAlpha = 0.55;
       }
 
-      // Shadow
-      ctx.fillStyle = 'rgba(32, 18, 8, 0.32)';
+      // Ground contact shadow (breathes/scales with jump height during run/walk!)
+      ctx.fillStyle = 'rgba(72, 36, 12, 0.30)';
       ctx.beginPath();
-      ctx.ellipse(2, 10, 15, 8, 0, 0, Math.PI * 2);
+      ctx.ellipse(0, 14, 15 * shadowScale, 6.2 * shadowScale, 0, 0, Math.PI * 2);
       ctx.fill();
 
-      ctx.rotate(p.angle);
-      const bob = Math.sin(p.bobPhase) * 1.6;
+      // Speed streak lines behind explorer during dash
+      if (state === 'dash') {
+        ctx.strokeStyle = 'rgba(255, 245, 210, 0.78)';
+        ctx.lineWidth = 2.4;
+        ctx.lineCap = 'round';
+        for (let i = -1; i <= 1; i++) {
+          ctx.beginPath();
+          ctx.moveTo(-facing * 18, i * 9 - 2);
+          ctx.lineTo(-facing * 42, i * 9 - 2);
+          ctx.stroke();
+        }
+      }
 
-      // Flowing desert scarf tail
-      const flutter = Math.sin(this.elapsed * 12 + p.bobPhase) * 4;
-      ctx.fillStyle = '#dc2626';
+      // Flip horizontally by facing direction
+      ctx.scale(facing, 1);
+
+      // Helper to draw a capsule limb with dark outline for crisp readability
+      const drawBootLeg = (hipX, angle, lift, shadeColor, bootColor) => {
+        ctx.save();
+        ctx.translate(hipX, 1 + bobY * 0.5);
+        ctx.rotate(angle);
+        // Trousers / leg
+        ctx.strokeStyle = '#3b2416';
+        ctx.lineWidth = 9;
+        ctx.lineCap = 'round';
+        ctx.beginPath();
+        ctx.moveTo(0, 0);
+        ctx.lineTo(0, 10 - lift * 0.45);
+        ctx.stroke();
+
+        ctx.strokeStyle = shadeColor;
+        ctx.lineWidth = 5.6;
+        ctx.beginPath();
+        ctx.moveTo(0, 0);
+        ctx.lineTo(0, 10 - lift * 0.45);
+        ctx.stroke();
+
+        // Leather explorer boot
+        const footY = 12 - lift * 0.55;
+        ctx.fillStyle = bootColor;
+        ctx.strokeStyle = '#24140b';
+        ctx.lineWidth = 1.6;
+        ctx.beginPath();
+        ctx.roundRect(-3.8, footY - 2.2, 9.5, 5.2, 2.6);
+        ctx.fill();
+        ctx.stroke();
+        ctx.restore();
+      };
+
+      const drawArm = (shX, shY, angle, bend, sleeveColor, skinColor) => {
+        ctx.save();
+        ctx.translate(shX, shY);
+        ctx.rotate(angle);
+        // Upper arm
+        const elbowX = 0;
+        const elbowY = 8;
+        const handX = Math.sin(bend) * 7.5;
+        const handY = elbowY + Math.cos(bend) * 5.2;
+
+        ctx.lineCap = 'round';
+        ctx.lineJoin = 'round';
+        ctx.strokeStyle = '#3b2416';
+        ctx.lineWidth = 8;
+        ctx.beginPath();
+        ctx.moveTo(0, 0);
+        ctx.lineTo(elbowX, elbowY);
+        ctx.lineTo(handX, handY);
+        ctx.stroke();
+
+        ctx.strokeStyle = sleeveColor;
+        ctx.lineWidth = 5;
+        ctx.beginPath();
+        ctx.moveTo(0, 0);
+        ctx.lineTo(elbowX, elbowY);
+        ctx.lineTo(handX * 0.72, elbowY + (handY - elbowY) * 0.72);
+        ctx.stroke();
+
+        // Hand
+        ctx.fillStyle = skinColor;
+        ctx.beginPath();
+        ctx.arc(handX, handY, 3, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      };
+
+      // Body root with dynamic forward lean
+      ctx.save();
+      ctx.translate(0, bobY);
+      ctx.rotate(p.lean);
+
+      // 1. Back leg (slightly darker for 2.5D depth)
+      drawBootLeg(-3.5, legB, liftB, '#7c5333', '#4a2b18');
+
+      // 2. Back arm
+      drawArm(4.5, -8, armB, armBend, '#d6b687', '#eab689');
+
+      // 3. Flowing multi-segment crimson desert scarf behind neck
+      const sf1 = Math.sin(p.scarfPhase) * (3.2 + p.speedNorm * 2.5);
+      const sf2 = Math.sin(p.scarfPhase - 1.4) * (5 + p.speedNorm * 3.8);
+      ctx.strokeStyle = '#7f1d1d';
+      ctx.lineWidth = 7.4;
+      ctx.lineCap = 'round';
       ctx.beginPath();
-      ctx.moveTo(-4, -5);
-      ctx.quadraticCurveTo(-18, -8 + flutter, -26, -2 + flutter * 0.8);
-      ctx.lineTo(-22, 6 + flutter * 0.7);
-      ctx.quadraticCurveTo(-14, 4, -4, 5);
-      ctx.closePath();
+      ctx.moveTo(-4, -12);
+      ctx.quadraticCurveTo(-13 * scarfStretch, -12 + sf1, -24 * scarfStretch, -9 + sf2);
+      ctx.stroke();
+      ctx.strokeStyle = '#dc2626';
+      ctx.lineWidth = 4.8;
+      ctx.beginPath();
+      ctx.moveTo(-4, -12);
+      ctx.quadraticCurveTo(-13 * scarfStretch, -12 + sf1, -24 * scarfStretch, -9 + sf2);
+      ctx.stroke();
+
+      // 4. Canvas explorer backpack & rolled blanket
+      ctx.fillStyle = '#8b5a2b';
+      ctx.strokeStyle = '#3b2416';
+      ctx.lineWidth = 1.8;
+      ctx.beginPath();
+      ctx.roundRect(-14.5, -10.5, 9.5, 13.5, 3.5);
       ctx.fill();
-
-      // Cloak / shoulders
-      ctx.fillStyle = '#78350f';
-      ctx.strokeStyle = '#fef3c7';
-      ctx.lineWidth = 1.6;
+      ctx.stroke();
+      // Bedroll on top of backpack
+      ctx.fillStyle = '#d97706';
       ctx.beginPath();
-      ctx.ellipse(-2, bob * 0.3, 12, 14, 0, 0, Math.PI * 2);
+      ctx.roundRect(-15, -14, 10, 4.8, 2.2);
       ctx.fill();
       ctx.stroke();
 
-      // Headwrap / turban
-      ctx.fillStyle = '#f5e6c8';
+      // 5. Front leg
+      drawBootLeg(3.5, legA, liftA, '#a16e45', '#5c361d');
+
+      // 6. Torso / expedition linen tunic
+      ctx.fillStyle = '#f5e4c3';
+      ctx.strokeStyle = '#3b2416';
+      ctx.lineWidth = 1.8;
       ctx.beginPath();
-      ctx.arc(3, 0, 9.5, 0, Math.PI * 2);
+      ctx.roundRect(-7.5, -12 - breath * 0.3, 15, 16.5 + breath * 0.3, 6);
+      ctx.fill();
+      ctx.stroke();
+
+      // Leather belt & cross-chest strap
+      ctx.fillStyle = '#6d3c1f';
+      ctx.fillRect(-7.2, -0.5, 14.4, 3.2);
+      ctx.fillStyle = '#fbbf24';
+      ctx.fillRect(0.5, -0.9, 3.6, 4);
+      ctx.strokeStyle = '#6d3c1f';
+      ctx.lineWidth = 2.6;
+      ctx.beginPath();
+      ctx.moveTo(-6, -11);
+      ctx.lineTo(5.5, -0.5);
+      ctx.stroke();
+
+      // Scarf collar wrap
+      ctx.fillStyle = '#dc2626';
+      ctx.strokeStyle = '#7f1d1d';
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.roundRect(-7.5, -14, 15, 4.8, 2.4);
+      ctx.fill();
+      ctx.stroke();
+
+      // 7. Head & expressive face (with natural eye blink!)
+      ctx.save();
+      ctx.translate(0.5, -19.5 - breath * 0.25);
+      ctx.rotate(headNod);
+
+      ctx.fillStyle = '#f3c396';
+      ctx.strokeStyle = '#3b2416';
+      ctx.lineWidth = 1.8;
+      ctx.beginPath();
+      ctx.arc(0, 0, 8.6, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+
+      // Eyes (blink smoothly during idle/walk/run)
+      if (p.blinking) {
+        ctx.strokeStyle = '#2d1c12';
+        ctx.lineWidth = 1.8;
+        ctx.beginPath();
+        ctx.moveTo(2.4, -0.5);
+        ctx.lineTo(5.8, -0.5);
+        ctx.stroke();
+      } else {
+        ctx.fillStyle = '#23160f';
+        ctx.beginPath();
+        ctx.arc(4.2, -0.6, 1.55, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = '#ffffff';
+        ctx.beginPath();
+        ctx.arc(4.6, -1.1, 0.55, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      // Rosy sun-kissed cheek
+      ctx.fillStyle = 'rgba(239, 108, 76, 0.34)';
+      ctx.beginPath();
+      ctx.ellipse(2.2, 2.8, 2.2, 1.2, 0, 0, Math.PI * 2);
       ctx.fill();
 
-      // Scarf band & visor direction
-      ctx.fillStyle = '#ef4444';
+      // 8. Wide-brimmed desert explorer hat with leather band & gold badge
+      ctx.save();
+      ctx.translate(-0.5, -5.2 - Math.abs(bobY) * 0.14);
+      ctx.rotate(-p.lean * 0.25);
+      // Brim
+      ctx.fillStyle = '#d4a359';
+      ctx.strokeStyle = '#4a2c12';
+      ctx.lineWidth = 1.8;
       ctx.beginPath();
-      ctx.arc(2, 0, 9.2, -0.75, 0.75);
-      ctx.lineTo(10, 0);
+      ctx.ellipse(0, 1.8, 13.8, 4.4, -0.04, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      // Crown
+      ctx.fillStyle = '#e5b86e';
+      ctx.beginPath();
+      ctx.moveTo(-7.2, 1.4);
+      ctx.quadraticCurveTo(-6.8, -8.5, 0, -8.5);
+      ctx.quadraticCurveTo(6.8, -8.5, 7.2, 1.4);
       ctx.closePath();
       ctx.fill();
-
-      ctx.fillStyle = '#1f2937';
-      ctx.beginPath();
-      ctx.arc(8.5, -2.5, 1.5, 0, Math.PI * 2);
-      ctx.arc(8.5, 2.5, 1.5, 0, Math.PI * 2);
-      ctx.fill();
-
+      ctx.stroke();
+      // Hat band & buckle
+      ctx.fillStyle = '#6d3c1f';
+      ctx.fillRect(-7, -1.4, 14, 2.9);
+      ctx.fillStyle = '#fbbf24';
+      ctx.fillRect(1.5, -1.8, 3.2, 3.6);
       ctx.restore();
+
+      ctx.restore(); // head
+
+      // 9. Front arm (drawn over torso for clear swinging motion)
+      drawArm(-2.5, -7.5, armA, armBend, '#f5e4c3', '#f3c396');
+
+      ctx.restore(); // body root
+      ctx.restore(); // player transform
     }
 
     _renderObstaclesAndPalms(ctx, ch) {
