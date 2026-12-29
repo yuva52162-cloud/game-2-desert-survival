@@ -677,6 +677,11 @@
         debugBadge: document.getElementById('debugBadge'),
         healthBar: document.getElementById('healthBar'),
         waterBar: document.getElementById('waterBar'),
+        waterPill: document.getElementById('waterPill'),
+        waterRate: document.getElementById('waterRate'),
+        flaskBtn: document.getElementById('flaskBtn'),
+        flaskCount: document.getElementById('flaskCount'),
+        touchDrinkBtn: document.getElementById('touchDrinkBtn'),
         staminaBar: document.getElementById('staminaBar'),
         healthVal: document.getElementById('healthVal'),
         waterVal: document.getElementById('waterVal'),
@@ -832,6 +837,11 @@
         dustTimer: 0,
         health: 100,
         water: 100,
+        waterRate: -1.5,
+        flasks: 1,
+        maxFlasks: 3,
+        flaskRefillTimer: 0,
+        lowWaterWarned: false,
         stamina: 100,
         dashTimer: 0,
         dashCooldown: 0,
@@ -864,6 +874,9 @@
       this.score = 0;
       this.deathReason = 'Claimed by the Dunes';
       this.maxDistFromStart = 0;
+      this.waterSpawnTimer = 10;
+      this.dynamicPickups = [];
+      this.dynamicPickupSeq = 0;
     }
 
     _bindUI() {
@@ -881,12 +894,30 @@
         this.sound.toggleMute();
         this._updateMuteUI();
       });
+      if (this.ui.flaskBtn) {
+        this.ui.flaskBtn.addEventListener('click', () => {
+          this.sound.unlock();
+          this.drinkFlask();
+        });
+      }
+      if (this.ui.touchDrinkBtn) {
+        this.ui.touchDrinkBtn.addEventListener('pointerdown', (e) => {
+          e.preventDefault();
+          this.sound.unlock();
+          this.drinkFlask();
+          this.ui.touchDrinkBtn.classList.add('active');
+          setTimeout(() => this.ui.touchDrinkBtn.classList.remove('active'), 140);
+        });
+      }
 
       window.addEventListener('keydown', (e) => {
         if (e.code === 'KeyM') {
           this.sound.unlock();
           this.sound.toggleMute();
           this._updateMuteUI();
+        } else if ((e.code === 'KeyE' || e.code === 'KeyF' || e.code === 'KeyQ') && this.state === 'playing' && !e.repeat) {
+          this.sound.unlock();
+          this.drinkFlask();
         } else if (e.code === 'F3') {
           e.preventDefault();
           this.showDebug = !this.showDebug;
@@ -1034,6 +1065,96 @@
       this.input.consumeDash();
       this.setState('playing');
       this._syncHUD();
+    }
+
+    drinkFlask() {
+      if (this.state !== 'playing') return false;
+      const p = this.player;
+      if (p.flasks <= 0) {
+        this.fx.spawnPopup(p.x, p.y - 26, 'No Flasks — Find an Oasis!', '#fca5a5');
+        return false;
+      }
+      if (p.water >= 99) {
+        this.fx.spawnPopup(p.x, p.y - 26, 'Water Full', '#bae6fd');
+        return false;
+      }
+      p.flasks -= 1;
+      const gained = Math.round(Math.min(100 - p.water, 42));
+      p.water = Math.min(100, p.water + 42);
+      if (p.water >= 38) p.lowWaterWarned = false;
+      this.fx.spawnBurst(p.x, p.y, 16, '#38bdf8', 35, 130, 2.5, 5.5, 0.28, 0.6);
+      this.fx.spawnPopup(p.x, p.y - 26, `+${gained} Water (Flask)`, '#7dd3fc');
+      this.sound.pickupWater();
+      return true;
+    }
+
+    _spawnFreshWaterDrop(chunks) {
+      const bounds = this._getCanvasPlayBounds();
+      const pad = 42;
+      if (bounds.maxX - bounds.minX < pad * 2.5 || bounds.maxY - bounds.minY < pad * 2.5) return;
+      for (let attempt = 0; attempt < 18; attempt++) {
+        const x = bounds.minX + pad + Math.random() * (bounds.maxX - bounds.minX - pad * 2);
+        const y = bounds.minY + pad + Math.random() * (bounds.maxY - bounds.minY - pad * 2);
+        if (Math.hypot(x - this.player.x, y - this.player.y) < 95) continue;
+        let blocked = false;
+        for (const ch of chunks) {
+          for (const ob of ch.obstacles) {
+            if (Math.hypot(x - ob.x, y - ob.y) < ob.r + 30) {
+              blocked = true;
+              break;
+            }
+          }
+          if (blocked) break;
+          for (const o of ch.oases) {
+            if (Math.hypot(x - o.x, y - o.y) < o.r + 28) {
+              blocked = true;
+              break;
+            }
+          }
+          if (blocked) break;
+        }
+        if (blocked) continue;
+        this.dynamicPickupSeq += 1;
+        this.dynamicPickups.push({
+          id: `dyn_water_${this.dynamicPickupSeq}`,
+          type: 'water',
+          x,
+          y,
+          r: 13,
+          phase: Math.random() * Math.PI * 2,
+        });
+        this.fx.spawnBurst(x, y, 8, '#7dd3fc', 16, 48, 2, 4, 0.25, 0.55);
+        return;
+      }
+    }
+
+    _collectPickup(item) {
+      const p = this.player;
+      if (item.type === 'water') {
+        if (p.water >= 85 && p.flasks < p.maxFlasks) {
+          p.water = 100;
+          p.flasks += 1;
+          this.fx.spawnBurst(item.x, item.y, 14, '#7dd3fc', 40, 125, 2.5, 5.2, 0.3, 0.6);
+          this.fx.spawnPopup(item.x, item.y - 16, '+1 Flask Stored!', '#bae6fd');
+        } else {
+          p.water = Math.min(100, p.water + 36);
+          if (p.water >= 38) p.lowWaterWarned = false;
+          this.fx.spawnBurst(item.x, item.y, 12, '#38bdf8', 40, 120, 2.5, 5, 0.3, 0.6);
+          this.fx.spawnPopup(item.x, item.y - 16, '+36 Water', '#7dd3fc');
+        }
+        this.sound.pickupWater();
+      } else if (item.type === 'food') {
+        p.health = Math.min(100, p.health + 24);
+        p.stamina = Math.min(100, p.stamina + 35);
+        this.fx.spawnBurst(item.x, item.y, 10, '#86efac', 40, 110, 2.5, 5, 0.3, 0.6);
+        this.fx.spawnPopup(item.x, item.y - 16, '+24 Health', '#86efac');
+        this.sound.pickupFood();
+      } else {
+        this.relics += 1;
+        this.fx.spawnBurst(item.x, item.y, 16, '#fbbf24', 50, 150, 3, 6, 0.35, 0.7);
+        this.fx.spawnPopup(item.x, item.y - 18, '+100 Relic!', '#fde047');
+        this.sound.pickupRelic();
+      }
     }
 
     togglePause() {
@@ -1239,14 +1360,16 @@
         speed = 290;
         p.stamina = Math.max(0, p.stamina - 28 * dt);
       } else if (p.dashTimer <= 0) {
-        const regen = move.mag < 0.1 ? 30 : 14;
+        const thirstPenalty = p.water < 20 ? 0.65 : 1;
+        const regen = (move.mag < 0.1 ? 30 : 14) * thirstPenalty;
         p.stamina = Math.min(100, p.stamina + regen * dt);
       }
 
-      // Dash trigger
+      // Dash trigger (slight water exertion cost)
       p.dashCooldown = Math.max(0, p.dashCooldown - dt);
       if (this.input.consumeDash() && p.dashCooldown <= 0 && p.stamina >= 18) {
         p.stamina -= 18;
+        p.water = Math.max(0, p.water - 1.5);
         p.dashTimer = 0.2;
         p.dashCooldown = 0.8;
         p.invulnTimer = Math.max(p.invulnTimer, 0.24);
@@ -1365,21 +1488,73 @@
       // Invulnerability timer
       p.invulnTimer = Math.max(0, p.invulnTimer - dt);
 
-      // Oasis hydration restoration
-      if (p.inOasis && p.water < 100) {
+      // Water management: gradual environmental drain + oasis refill + flask storage
+      if (p.inOasis) {
+        const refillRate = 24;
+        p.waterRate = refillRate;
         const prev = Math.floor(p.water);
-        p.water = Math.min(100, p.water + 22 * dt);
+        if (p.water < 100) {
+          p.water = Math.min(100, p.water + refillRate * dt);
+          if (p.water >= 38) p.lowWaterWarned = false;
+        } else if (p.flasks < p.maxFlasks) {
+          p.flaskRefillTimer += dt;
+          if (p.flaskRefillTimer >= 1.8) {
+            p.flaskRefillTimer = 0;
+            p.flasks += 1;
+            this.fx.spawnBurst(p.x, p.y, 12, '#7dd3fc', 30, 90, 2, 4.5, 0.25, 0.55);
+            this.fx.spawnPopup(p.x, p.y - 26, 'Flask Refilled!', '#bae6fd');
+            this.sound.pickupWater();
+          }
+        }
         p.health = Math.min(100, p.health + 4 * dt);
-        if (prev < 100 && Math.random() < 0.16) {
+        if ((prev < 100 || p.flasks < p.maxFlasks) && Math.random() < 0.18) {
           this.fx.spawnBurst(p.x, p.y, 1, '#7dd3fc', 15, 40, 2, 4, 0.3, 0.5);
         }
       } else {
-        // Hydration drain scales with sun heat, sprinting, and shelter
-        let drain = 1.65 + sunHeat * 2.1;
-        if (wantsSprint) drain += 1.45;
+        p.flaskRefillTimer = 0;
+        let drain = 1.45 + sunHeat * 2.2;
+        if (wantsSprint) drain += 1.55;
         if (p.sheltered) drain *= 0.35;
-        if (this.stormState === 'active' && !p.sheltered) drain += 1.8;
+        if (this.stormState === 'active' && !p.sheltered) drain += 1.9;
+        p.waterRate = -drain;
         p.water = Math.max(0, p.water - drain * dt);
+
+        if (p.water < 32 && !p.lowWaterWarned) {
+          p.lowWaterWarned = true;
+          const hint = p.flasks > 0 ? 'Low Water! Press E to Drink' : 'Low Water! Seek the Oasis!';
+          this.fx.spawnPopup(p.x, p.y - 34, hint, '#fbbf24');
+        }
+      }
+
+      // Periodically respawn fresh water drops inside the canvas dunes
+      this.waterSpawnTimer -= dt;
+      if (this.waterSpawnTimer <= 0) {
+        this.waterSpawnTimer = 11.5;
+        const bounds = this._getCanvasPlayBounds();
+        let visibleWater = 0;
+        for (const ch of chunks) {
+          for (const item of ch.pickups) {
+            if (item.type === 'water' && item.x >= bounds.minX && item.x <= bounds.maxX && item.y >= bounds.minY && item.y <= bounds.maxY) {
+              visibleWater += 1;
+            }
+          }
+        }
+        for (const item of this.dynamicPickups) {
+          if (item.type === 'water') visibleWater += 1;
+        }
+        if (visibleWater < 2) {
+          this._spawnFreshWaterDrop(chunks);
+        }
+      }
+
+      // Collect dynamic water pickups
+      for (let i = this.dynamicPickups.length - 1; i >= 0; i--) {
+        const item = this.dynamicPickups[i];
+        item.phase += dt * 3;
+        if (distSq(p.x, p.y, item.x, item.y) < (p.r + item.r + 6) ** 2) {
+          this.dynamicPickups.splice(i, 1);
+          this._collectPickup(item);
+        }
       }
 
       // Health drain from dehydration or exposed sandstorm
@@ -1426,23 +1601,7 @@
           if (distSq(p.x, p.y, item.x, item.y) < (p.r + item.r + 6) ** 2) {
             this.world.markCollected(item.id);
             ch.pickups.splice(i, 1);
-            if (item.type === 'water') {
-              p.water = Math.min(100, p.water + 34);
-              this.fx.spawnBurst(item.x, item.y, 12, '#38bdf8', 40, 120, 2.5, 5, 0.3, 0.6);
-              this.fx.spawnPopup(item.x, item.y - 16, '+34 Water', '#7dd3fc');
-              this.sound.pickupWater();
-            } else if (item.type === 'food') {
-              p.health = Math.min(100, p.health + 24);
-              p.stamina = Math.min(100, p.stamina + 35);
-              this.fx.spawnBurst(item.x, item.y, 10, '#86efac', 40, 110, 2.5, 5, 0.3, 0.6);
-              this.fx.spawnPopup(item.x, item.y - 16, '+24 Health', '#86efac');
-              this.sound.pickupFood();
-            } else {
-              this.relics += 1;
-              this.fx.spawnBurst(item.x, item.y, 16, '#fbbf24', 50, 150, 3, 6, 0.35, 0.7);
-              this.fx.spawnPopup(item.x, item.y - 18, '+100 Relic!', '#fde047');
-              this.sound.pickupRelic();
-            }
+            this._collectPickup(item);
           }
         }
 
@@ -1544,6 +1703,43 @@
       this.ui.waterRole.setAttribute('aria-valuenow', String(w));
       this.ui.staminaRole.setAttribute('aria-valuenow', String(s));
 
+      // Live water meter state styling & drain/refill rate tag
+      if (this.ui.waterBar && this.ui.waterPill && this.ui.waterRate) {
+        if (p.inOasis) {
+          this.ui.waterBar.className = 'bar-fill bar-water refill';
+          this.ui.waterPill.className = 'stat-pill stat-pill-water refill';
+          this.ui.waterRate.className = 'rate-tag refill';
+          this.ui.waterRate.textContent = p.water < 100 ? `+${Math.round(p.waterRate)}/s` : (p.flasks < p.maxFlasks ? 'FLASK+' : 'FULL');
+        } else {
+          const isCritical = p.water < 25;
+          const isWarn = p.water < 55;
+          this.ui.waterBar.className = isCritical
+            ? 'bar-fill bar-water critical'
+            : isWarn
+              ? 'bar-fill bar-water warn'
+              : 'bar-fill bar-water';
+          this.ui.waterPill.className = isCritical
+            ? 'stat-pill stat-pill-water critical'
+            : 'stat-pill stat-pill-water';
+          if (p.sheltered) {
+            this.ui.waterRate.className = 'rate-tag shelter';
+            this.ui.waterRate.textContent = `${p.waterRate.toFixed(1)}/s`;
+          } else if (p.waterRate < -3.2) {
+            this.ui.waterRate.className = 'rate-tag heavy';
+            this.ui.waterRate.textContent = `${p.waterRate.toFixed(1)}/s`;
+          } else {
+            this.ui.waterRate.className = 'rate-tag';
+            this.ui.waterRate.textContent = `${p.waterRate.toFixed(1)}/s`;
+          }
+        }
+      }
+      if (this.ui.flaskCount && this.ui.flaskBtn) {
+        this.ui.flaskCount.textContent = `${p.flasks}/${p.maxFlasks}`;
+        const canDrink = p.flasks > 0 && p.water < 99;
+        this.ui.flaskBtn.disabled = p.flasks <= 0;
+        this.ui.flaskBtn.classList.toggle('ready-glow', canDrink && p.water < 45);
+      }
+
       const dayPhase = (this.worldTime % this.dayDuration) / this.dayDuration;
       const isNight = dayPhase < 0.14 || dayPhase > 0.84;
       const dayNum = Math.floor(this.worldTime / this.dayDuration) + 1;
@@ -1642,14 +1838,51 @@
       // Shade zones (soft cool shadows under rocks & oases)
       for (const ch of chunks) this._renderShadeZones(ctx, ch);
 
-      // Collectibles
+      // Collectibles (chunk items + respawned dynamic water drops)
       for (const ch of chunks) this._renderPickups(ctx, ch);
+      if (this.dynamicPickups.length > 0) {
+        this._renderPickups(ctx, { pickups: this.dynamicPickups });
+      }
 
       // Enemies (scorpions below dust devils)
       for (const ch of chunks) this._renderEnemies(ctx, ch, 'scorpion');
 
       // Player (always rendered so the live idle animation shines on the menu too!)
       this._renderPlayer(ctx);
+
+      // Subtle oasis direction pointer ring when water gets low
+      if (this.state === 'playing' && this.player.water < 48 && !this.player.inOasis) {
+        let nearestOasis = null;
+        let bestD2 = Infinity;
+        for (const ch of chunks) {
+          for (const o of ch.oases) {
+            const d2 = distSq(this.player.x, this.player.y, o.x, o.y);
+            if (d2 < bestD2) {
+              bestD2 = d2;
+              nearestOasis = o;
+            }
+          }
+        }
+        if (nearestOasis && bestD2 > nearestOasis.r * nearestOasis.r) {
+          const ang = Math.atan2(nearestOasis.y - this.player.y, nearestOasis.x - this.player.x);
+          const pulse = 0.65 + 0.35 * Math.sin(this.elapsed * 5);
+          ctx.save();
+          ctx.translate(this.player.x + Math.cos(ang) * 40, this.player.y + Math.sin(ang) * 40);
+          ctx.rotate(ang);
+          ctx.fillStyle = `rgba(56, 189, 248, ${(0.85 * pulse).toFixed(3)})`;
+          ctx.strokeStyle = `rgba(224, 242, 254, ${(0.9 * pulse).toFixed(3)})`;
+          ctx.lineWidth = 1.6;
+          ctx.beginPath();
+          ctx.moveTo(9, 0);
+          ctx.lineTo(-5, -6);
+          ctx.lineTo(-2, 0);
+          ctx.lineTo(-5, 6);
+          ctx.closePath();
+          ctx.fill();
+          ctx.stroke();
+          ctx.restore();
+        }
+      }
 
       // Obstacles (rocks, upright blooming cacti) & oasis palm canopies
       for (const ch of chunks) this._renderObstaclesAndPalms(ctx, ch);
