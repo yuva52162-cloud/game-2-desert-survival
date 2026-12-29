@@ -729,21 +729,58 @@
       this.fpsFrames = 0;
       this.showDebug = false;
 
-      // Ambient wind sand motes (screen-space)
-      this.windMotes = Array.from({ length: 70 }, () => ({
+      // Ambient wind sand motes (screen-space) + blowing sand ribbons + sunlit sparkles
+      this.windMotes = Array.from({ length: 85 }, () => ({
         x: Math.random(),
         y: Math.random(),
         size: 1 + Math.random() * 2.2,
-        speed: 0.4 + Math.random() * 1.1,
-        alpha: 0.14 + Math.random() * 0.25,
+        speed: 0.45 + Math.random() * 1.15,
+        alpha: 0.14 + Math.random() * 0.28,
+        layer: Math.random() < 0.35 ? 1 : 0,
       }));
+      this.sandRibbons = Array.from({ length: 8 }, (_, i) => ({
+        x: Math.random(),
+        y: 0.08 + (i / 8) * 0.84 + Math.random() * 0.06,
+        w: 0.18 + Math.random() * 0.22,
+        amp: 6 + Math.random() * 10,
+        speed: 0.055 + Math.random() * 0.06,
+        phase: Math.random() * Math.PI * 2,
+        alpha: 0.08 + Math.random() * 0.1,
+      }));
+      this.sandSparkles = Array.from({ length: 28 }, () => ({
+        x: Math.random(),
+        y: Math.random(),
+        phase: Math.random() * Math.PI * 2,
+        speed: 1.8 + Math.random() * 2.4,
+        r: 1 + Math.random() * 1.6,
+      }));
+      this.heatWaves = Array.from({ length: 7 }, (_, i) => ({
+        x: (i / 7) + Math.random() * 0.08,
+        y: Math.random(),
+        w: 0.14 + Math.random() * 0.14,
+        speed: 0.22 + Math.random() * 0.2,
+        phase: Math.random() * Math.PI * 2,
+      }));
+      this.windGust = 1;
 
-      // Scenic sky clouds & soaring birds
+      // Offscreen strip buffer for genuine optical horizon heat-wave distortion
+      this.shimmerCanvas = document.createElement('canvas');
+      this.shimmerCtx = this.shimmerCanvas.getContext('2d');
+
+      // High-altitude wispy cirrus streaks + volumetric cumulus clouds & soaring birds
+      this.cirrusClouds = Array.from({ length: 5 }, (_, i) => ({
+        x: (i / 5) + Math.random() * 0.12,
+        y: 0.1 + Math.random() * 0.26,
+        len: 0.11 + Math.random() * 0.11,
+        speed: 0.004 + Math.random() * 0.004,
+        alpha: 0.22 + Math.random() * 0.18,
+      }));
       this.clouds = Array.from({ length: 7 }, (_, i) => ({
         x: (i / 7) + Math.random() * 0.08,
         y: 0.16 + Math.random() * 0.42,
         scale: 0.7 + Math.random() * 0.75,
         speed: 0.008 + Math.random() * 0.011,
+        phase: Math.random() * Math.PI * 2,
       }));
       this.birds = Array.from({ length: 4 }, (_, i) => ({
         x: 0.15 + i * 0.22,
@@ -960,6 +997,10 @@
         this.ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
         this.camera.updateZoom(this.viewW, this.viewH);
         this._updateViewportMetrics();
+        if (this.shimmerCanvas) {
+          this.shimmerCanvas.width = this.canvas.width;
+          this.shimmerCanvas.height = Math.max(1, Math.round(92 * this.dpr));
+        }
         if (this.player) this._clampPlayerToBounds(false);
       };
 
@@ -1081,11 +1122,35 @@
     }
 
     _updateSkyLife(dt) {
-      const stormBoost = 1 + this.stormIntensity * 2.2;
+      const gust = 0.8 + 0.35 * Math.sin(this.elapsed * 0.72) + 0.2 * Math.sin(this.elapsed * 1.9 + 1.2);
+      this.windGust = gust;
+      const stormBoost = (1 + this.stormIntensity * 2.2) * (0.85 + gust * 0.2);
+
+      for (let i = 0; i < this.cirrusClouds.length; i++) {
+        const cc = this.cirrusClouds[i];
+        cc.x += cc.speed * stormBoost * dt;
+        if (cc.x > 1.25) cc.x = -0.25;
+      }
       for (let i = 0; i < this.clouds.length; i++) {
         const c = this.clouds[i];
         c.x += c.speed * stormBoost * dt;
-        if (c.x > 1.2) c.x = -0.2;
+        c.phase += dt * 0.7;
+        if (c.x > 1.24) c.x = -0.24;
+      }
+      for (let i = 0; i < this.sandRibbons.length; i++) {
+        const r = this.sandRibbons[i];
+        r.x += r.speed * (1 + this.stormIntensity * 2.8) * gust * dt;
+        r.phase += dt * (1.8 + this.stormIntensity * 3.5);
+        if (r.x > 1.32) r.x = -r.w - 0.14;
+      }
+      for (let i = 0; i < this.heatWaves.length; i++) {
+        const hw = this.heatWaves[i];
+        hw.y -= hw.speed * dt;
+        hw.phase += dt * 3.4;
+        if (hw.y < -0.15) {
+          hw.y = 1.05;
+          hw.x = Math.random() * 0.9;
+        }
       }
       for (let i = 0; i < this.birds.length; i++) {
         const b = this.birds[i];
@@ -1099,17 +1164,18 @@
     }
 
     _updateWindMotes(dt, speedMult = 1) {
-      const stormBoost = 1 + this.stormIntensity * 3.8;
+      const stormBoost = (1 + this.stormIntensity * 3.8) * (0.78 + this.windGust * 0.32);
       const vx = Math.cos(this.windAngle) * 0.14 * stormBoost * speedMult;
       const vy = Math.sin(this.windAngle) * 0.14 * stormBoost * speedMult;
       for (let i = 0; i < this.windMotes.length; i++) {
         const m = this.windMotes[i];
-        m.x += vx * m.speed * dt;
-        m.y += vy * m.speed * dt;
-        if (m.x > 1.05) m.x -= 1.1;
-        if (m.x < -0.05) m.x += 1.1;
-        if (m.y > 1.05) m.y -= 1.1;
-        if (m.y < -0.05) m.y += 1.1;
+        const depth = m.layer === 1 ? 1.45 : 0.85;
+        m.x += vx * m.speed * depth * dt;
+        m.y += vy * m.speed * depth * dt;
+        if (m.x > 1.06) m.x -= 1.12;
+        if (m.x < -0.06) m.x += 1.12;
+        if (m.y > 1.06) m.y -= 1.12;
+        if (m.y < -0.06) m.y += 1.12;
       }
     }
 
@@ -1605,9 +1671,25 @@
       ctx.fillStyle = mistGrad;
       ctx.fillRect(0, horizonY - 2, w, 66);
 
+      // Gentle drifting cloud shadows gliding across the sunlit golden dunes
+      const dayPhase = (this.worldTime % this.dayDuration) / this.dayDuration;
+      const shadowVis = clamp(1 - (Math.cos(dayPhase * Math.PI * 2) * 0.5 + 0.5) * 1.1, 0, 1) * (1 - this.stormIntensity * 0.7);
+      if (shadowVis > 0.08) {
+        ctx.fillStyle = `rgba(116, 68, 22, ${(0.07 * shadowVis).toFixed(3)})`;
+        for (let i = 0; i < this.clouds.length; i += 2) {
+          const c = this.clouds[i];
+          const sx = (((c.x * 1.08 + 0.06) % 1.4) + 1.4) % 1.4 - 0.2;
+          const sy = horizonY + 80 + ((i * 115) % Math.max(120, h - horizonY - 90));
+          ctx.beginPath();
+          ctx.ellipse(sx * w, sy, 120 * c.scale, 28 * c.scale, -0.08, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+
       ctx.restore();
 
-      // 3. Screen-space atmosphere (day/night tint, sandstorm fog, wind motes, vignette)
+      // 3. Realistic optical horizon heat-wave mirage shimmer + screen-space atmosphere
+      this._renderHeatWaveShimmer(ctx, w, h, horizonY);
       this._renderAtmosphere(ctx, w, h, playOriginX, playOriginY);
     }
 
@@ -1669,27 +1751,51 @@
         ctx.globalAlpha = 1;
       }
 
-      // Radiant Sun arcing across the bright sky (and crescent moon at night)
+      // Radiant Sun arcing across the bright sky (with crepuscular sunbeams!) & crescent moon at night
       const sunProgress = clamp((dayPhase - 0.16) / 0.68, 0, 1);
       const sunVisible = dayPhase > 0.14 && dayPhase < 0.86;
+      this.sunScreen = { x: w * 0.5, y: horizonY * 0.35, visible: false, strength: 0 };
       if (sunVisible) {
         const sx = lerp(w * 0.16, w * 0.84, sunProgress);
         const sy = horizonY * (0.76 - Math.sin(sunProgress * Math.PI) * 0.52);
         const sunFade = clamp(1 - this.stormIntensity * 0.72, 0.2, 1);
+        this.sunScreen = { x: sx, y: sy, visible: true, strength: sunFade * dayFactor };
+
+        // Volumetric diagonal sunbeams / god rays fanning across the bright sky
+        ctx.save();
+        ctx.translate(sx, sy);
+        const rayCount = 9;
+        const rayLen = Math.max(w * 0.52, h * 0.65);
+        for (let i = 0; i < rayCount; i++) {
+          const baseA = (i / rayCount) * Math.PI * 2 + this.elapsed * 0.045;
+          const shimmer = 0.55 + 0.45 * Math.sin(this.elapsed * 0.9 + i * 2.1);
+          const spread = 0.055 + (i % 2) * 0.025;
+          const rayGrad = ctx.createRadialGradient(0, 0, 14, 0, 0, rayLen);
+          rayGrad.addColorStop(0, `rgba(255, 246, 198, ${(0.2 * sunFade * shimmer).toFixed(3)})`);
+          rayGrad.addColorStop(0.42, `rgba(255, 228, 148, ${(0.085 * sunFade * shimmer).toFixed(3)})`);
+          rayGrad.addColorStop(1, 'rgba(255, 228, 148, 0)');
+          ctx.fillStyle = rayGrad;
+          ctx.beginPath();
+          ctx.moveTo(0, 0);
+          ctx.arc(0, 0, rayLen, baseA - spread, baseA + spread);
+          ctx.closePath();
+          ctx.fill();
+        }
+        ctx.restore();
 
         // Outer radiant halo
-        const halo = ctx.createRadialGradient(sx, sy, 12, sx, sy, horizonY * 0.88);
-        halo.addColorStop(0, `rgba(255, 252, 224, ${(0.88 * sunFade).toFixed(3)})`);
-        halo.addColorStop(0.22, `rgba(255, 232, 152, ${(0.45 * sunFade).toFixed(3)})`);
-        halo.addColorStop(0.55, `rgba(255, 206, 118, ${(0.16 * sunFade).toFixed(3)})`);
+        const halo = ctx.createRadialGradient(sx, sy, 12, sx, sy, horizonY * 0.92);
+        halo.addColorStop(0, `rgba(255, 252, 224, ${(0.92 * sunFade).toFixed(3)})`);
+        halo.addColorStop(0.22, `rgba(255, 232, 152, ${(0.48 * sunFade).toFixed(3)})`);
+        halo.addColorStop(0.55, `rgba(255, 206, 118, ${(0.18 * sunFade).toFixed(3)})`);
         halo.addColorStop(1, 'rgba(255, 206, 118, 0)');
         ctx.fillStyle = halo;
         ctx.beginPath();
-        ctx.arc(sx, sy, horizonY * 0.88, 0, Math.PI * 2);
+        ctx.arc(sx, sy, horizonY * 0.92, 0, Math.PI * 2);
         ctx.fill();
 
-        // Crisp sun disc
-        ctx.fillStyle = `rgba(255, 250, 220, ${(0.98 * sunFade).toFixed(3)})`;
+        // Crisp glowing sun disc
+        ctx.fillStyle = `rgba(255, 252, 228, ${(0.98 * sunFade).toFixed(3)})`;
         ctx.beginPath();
         ctx.arc(sx, sy, clamp(horizonY * 0.15, 18, 32), 0, Math.PI * 2);
         ctx.fill();
@@ -1708,22 +1814,58 @@
         ctx.fill();
       }
 
-      // Soft drifting bright desert clouds
-      const cloudAlpha = lerp(0.22, 0.76, dayFactor) * (1 - this.stormIntensity * 0.5);
-      ctx.fillStyle = goldenFactor > 0.35
-        ? `rgba(255, 224, 186, ${cloudAlpha.toFixed(3)})`
-        : `rgba(255, 255, 255, ${cloudAlpha.toFixed(3)})`;
-      for (const c of this.clouds) {
-        const cx = ((c.x - this.camera.x * 0.00004) % 1.4 + 1.4) % 1.4 - 0.2;
+      // High-altitude wispy cirrus cloud streaks
+      const cirrusAlpha = lerp(0.08, 0.42, dayFactor) * (1 - this.stormIntensity * 0.65);
+      ctx.lineCap = 'round';
+      for (const cc of this.cirrusClouds) {
+        const cx = (((cc.x - this.camera.x * 0.00002) % 1.5) + 1.5) % 1.5 - 0.25;
         const x = cx * w;
-        const y = c.y * horizonY;
-        const sc = c.scale * clamp(horizonY / 190, 0.72, 1.2);
+        const y = cc.y * horizonY;
+        const len = cc.len * w;
+        ctx.strokeStyle = goldenFactor > 0.35
+          ? `rgba(255, 214, 170, ${(cc.alpha * cirrusAlpha * 1.4).toFixed(3)})`
+          : `rgba(255, 255, 255, ${(cc.alpha * cirrusAlpha * 1.6).toFixed(3)})`;
+        ctx.lineWidth = 4.5;
+        ctx.beginPath();
+        ctx.moveTo(x, y);
+        ctx.quadraticCurveTo(x + len * 0.5, y - 5, x + len, y + 2);
+        ctx.stroke();
+      }
+
+      // Sculpted volumetric drifting cumulus clouds (sunlit top + shaded underside!)
+      const cloudVis = lerp(0.24, 0.86, dayFactor) * (1 - this.stormIntensity * 0.48);
+      const topColor = goldenFactor > 0.32
+        ? `rgba(255, 232, 198, ${cloudVis.toFixed(3)})`
+        : `rgba(255, 255, 255, ${cloudVis.toFixed(3)})`;
+      const baseColor = goldenFactor > 0.32
+        ? `rgba(226, 152, 128, ${(cloudVis * 0.72).toFixed(3)})`
+        : `rgba(176, 214, 244, ${(cloudVis * 0.68).toFixed(3)})`;
+
+      for (const c of this.clouds) {
+        const cx = (((c.x - this.camera.x * 0.000045) % 1.48) + 1.48) % 1.48 - 0.24;
+        const x = cx * w;
+        const puffBob = Math.sin(c.phase) * 2.2;
+        const y = c.y * horizonY + puffBob;
+        const sc = c.scale * clamp(horizonY / 190, 0.72, 1.24);
+
+        // Cool soft underside shadow layer
+        ctx.fillStyle = baseColor;
+        ctx.beginPath();
+        ctx.arc(x, y + 4 * sc, 15.5 * sc, 0, Math.PI * 2);
+        ctx.arc(x + 19 * sc, y + 1 * sc, 19 * sc, 0, Math.PI * 2);
+        ctx.arc(x + 42 * sc, y + 3 * sc, 16 * sc, 0, Math.PI * 2);
+        ctx.arc(x + 56 * sc, y + 7 * sc, 11.5 * sc, 0, Math.PI * 2);
+        ctx.arc(x - 16 * sc, y + 7 * sc, 10.5 * sc, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Bright sunlit crown puffs
+        ctx.fillStyle = topColor;
         ctx.beginPath();
         ctx.arc(x, y, 16 * sc, 0, Math.PI * 2);
-        ctx.arc(x + 18 * sc, y - 6 * sc, 21 * sc, 0, Math.PI * 2);
-        ctx.arc(x + 42 * sc, y - 2 * sc, 17 * sc, 0, Math.PI * 2);
-        ctx.arc(x + 56 * sc, y + 4 * sc, 12 * sc, 0, Math.PI * 2);
-        ctx.arc(x - 16 * sc, y + 4 * sc, 11 * sc, 0, Math.PI * 2);
+        ctx.arc(x + 18 * sc, y - 7 * sc, 21.5 * sc, 0, Math.PI * 2);
+        ctx.arc(x + 41 * sc, y - 3 * sc, 17 * sc, 0, Math.PI * 2);
+        ctx.arc(x + 55 * sc, y + 3 * sc, 12 * sc, 0, Math.PI * 2);
+        ctx.arc(x - 15 * sc, y + 3 * sc, 11 * sc, 0, Math.PI * 2);
         ctx.fill();
       }
 
@@ -2640,12 +2782,126 @@
       }
     }
 
+    _renderHeatWaveShimmer(ctx, w, h, horizonY) {
+      const dayPhase = (this.worldTime % this.dayDuration) / this.dayDuration;
+      const sunHeat = clamp(Math.sin((dayPhase - 0.15) * Math.PI * 1.45), 0, 1);
+      const mirageStrength = clamp(sunHeat * 1.15 * (1 - this.stormIntensity * 0.65), 0, 1);
+      if (mirageStrength < 0.08 || !this.shimmerCanvas || !this.shimmerCtx) return;
+
+      // Optical pixel-wave distortion across the scorching horizon band
+      const bandTop = Math.max(0, Math.round(horizonY - 26));
+      const bandH = Math.min(78, h - bandTop);
+      if (bandH <= 8) return;
+
+      const sCanvas = this.shimmerCanvas;
+      const sCtx = this.shimmerCtx;
+      if (sCanvas.width !== this.canvas.width || sCanvas.height < Math.round(bandH * this.dpr)) {
+        sCanvas.width = this.canvas.width;
+        sCanvas.height = Math.round(bandH * this.dpr);
+      }
+
+      // Copy current horizon band into offscreen buffer (artifact-free across browsers)
+      sCtx.clearRect(0, 0, sCanvas.width, sCanvas.height);
+      sCtx.drawImage(
+        this.canvas,
+        0,
+        bandTop * this.dpr,
+        this.canvas.width,
+        bandH * this.dpr,
+        0,
+        0,
+        sCanvas.width,
+        bandH * this.dpr
+      );
+
+      // Redraw horizontal slices with travelling sine-wave horizontal refraction
+      const sliceH = 3;
+      const ampBase = 1.6 + mirageStrength * 2.8;
+      ctx.save();
+      ctx.globalAlpha = 0.62 * mirageStrength;
+      for (let sy = 0; sy < bandH; sy += sliceH) {
+        const edgeFade = Math.sin((sy / bandH) * Math.PI); // 0 at top & bottom of band
+        const wave =
+          Math.sin(sy * 0.24 - this.elapsed * 6.2) * 0.65 +
+          Math.sin(sy * 0.11 - this.elapsed * 3.8 + 1.4) * 0.35;
+        const dx = wave * ampBase * edgeFade;
+        const srcH = Math.min(sliceH, bandH - sy);
+        ctx.drawImage(
+          sCanvas,
+          0,
+          sy * this.dpr,
+          sCanvas.width,
+          srcH * this.dpr,
+          dx,
+          bandTop + sy,
+          w,
+          srcH
+        );
+      }
+      ctx.restore();
+
+      // Delicate rising thermal mirage ripples shimmering upward over the sunlit dunes
+      ctx.save();
+      ctx.lineCap = 'round';
+      for (const hw of this.heatWaves) {
+        const wx = hw.x * w;
+        const wy = horizonY + hw.y * (h - horizonY) * 0.68;
+        const ww = hw.w * w;
+        const lifeFade = Math.sin(clamp(hw.y, 0, 1) * Math.PI);
+        const alpha = mirageStrength * lifeFade * 0.14;
+        if (alpha < 0.01) continue;
+        ctx.strokeStyle = `rgba(255, 248, 214, ${alpha.toFixed(3)})`;
+        ctx.lineWidth = 2.2;
+        ctx.beginPath();
+        for (let i = 0; i <= 6; i++) {
+          const t = i / 6;
+          const px = wx + t * ww;
+          const py = wy + Math.sin(t * Math.PI * 3 + hw.phase) * 3.2;
+          if (i === 0) ctx.moveTo(px, py);
+          else ctx.lineTo(px, py);
+        }
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+
     _renderAtmosphere(ctx, w, h, playOriginX = w / 2, playOriginY = h / 2) {
       const dayPhase = (this.worldTime % this.dayDuration) / this.dayDuration;
 
       // Calculate smooth night & golden-hour tint
       const nightFactor = clamp(Math.cos(dayPhase * Math.PI * 2) * 0.5 + 0.5, 0, 1);
       const duskFactor = Math.exp(-Math.pow((dayPhase - 0.76) / 0.1, 2)) + Math.exp(-Math.pow((dayPhase - 0.23) / 0.09, 2));
+
+      // Warm sunlight wash pooling across the golden dunes directly beneath the sun
+      if (this.sunScreen && this.sunScreen.visible && this.sunScreen.strength > 0.1) {
+        const sx = this.sunScreen.x;
+        const sy = this.sunScreen.y;
+        const strength = this.sunScreen.strength;
+
+        const sunPool = ctx.createRadialGradient(sx, this.horizonY + 24, 18, sx, this.horizonY + 120, Math.max(w, h) * 0.58);
+        sunPool.addColorStop(0, `rgba(255, 242, 184, ${(0.18 * strength).toFixed(3)})`);
+        sunPool.addColorStop(0.45, `rgba(255, 218, 128, ${(0.07 * strength).toFixed(3)})`);
+        sunPool.addColorStop(1, 'rgba(255, 218, 128, 0)');
+        ctx.fillStyle = sunPool;
+        ctx.fillRect(0, this.horizonY, w, h - this.horizonY);
+
+        // Subtle atmospheric lens-flare bokeh orbs trailing opposite the sun
+        const cx = w / 2;
+        const cy = h * 0.45;
+        const flares = [
+          { t: 0.35, r: 16, col: '255, 238, 178' },
+          { t: 0.72, r: 28, col: '255, 214, 146' },
+          { t: 1.08, r: 12, col: '190, 236, 255' },
+        ];
+        for (const f of flares) {
+          const fx = lerp(sx, cx + (cx - sx) * 0.55, f.t);
+          const fy = lerp(sy, cy + (cy - sy) * 0.45, f.t);
+          ctx.fillStyle = `rgba(${f.col}, ${(0.075 * strength).toFixed(3)})`;
+          ctx.beginPath();
+          ctx.arc(fx, fy, f.r, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
 
       if (duskFactor > 0.08) {
         ctx.fillStyle = `rgba(235, 118, 32, ${(duskFactor * 0.14).toFixed(3)})`;
@@ -2672,18 +2928,62 @@
         ctx.fillRect(0, 0, w, h);
       }
 
-      // Blowing wind sand motes
-      const moteCount = Math.min(this.windMotes.length, Math.floor(28 + this.stormIntensity * 42));
-      const streakLen = 4 + this.stormIntensity * 28;
-      const dx = Math.cos(this.windAngle) * streakLen;
-      const dy = Math.sin(this.windAngle) * streakLen;
+      // Ground-skimming blowing sand ribbons drifting organically across the dunes
+      const playH = Math.max(120, h - this.horizonY);
+      const ribbonBoost = 1 + this.stormIntensity * 1.9;
+      ctx.lineCap = 'round';
+      for (const r of this.sandRibbons) {
+        const rx = r.x * w;
+        const ry = this.horizonY + r.y * playH;
+        const rw = r.w * w;
+        const alpha = r.alpha * (0.55 + this.windGust * 0.35) * ribbonBoost;
+        const rg = ctx.createLinearGradient(rx, ry, rx + rw, ry);
+        rg.addColorStop(0, 'rgba(255, 232, 178, 0)');
+        rg.addColorStop(0.45, `rgba(255, 226, 162, ${clamp(alpha, 0, 0.38).toFixed(3)})`);
+        rg.addColorStop(1, 'rgba(255, 232, 178, 0)');
+        ctx.strokeStyle = rg;
+        ctx.lineWidth = 6 + this.stormIntensity * 12;
+        ctx.beginPath();
+        ctx.moveTo(rx, ry);
+        ctx.bezierCurveTo(
+          rx + rw * 0.33,
+          ry + Math.sin(r.phase) * r.amp,
+          rx + rw * 0.66,
+          ry - Math.cos(r.phase * 0.85) * r.amp,
+          rx + rw,
+          ry + Math.sin(r.phase + 1.2) * r.amp * 0.6
+        );
+        ctx.stroke();
+      }
+
+      // Sunlit golden mica sand sparkles twinkling across the dunes during bright daylight
+      const sparkleVis = clamp(1 - nightFactor * 1.2, 0, 1) * (1 - this.stormIntensity * 0.65);
+      if (sparkleVis > 0.1) {
+        for (const sp of this.sandSparkles) {
+          const tw = Math.pow(Math.max(0, Math.sin(this.elapsed * sp.speed + sp.phase)), 6);
+          if (tw < 0.08) continue;
+          const sx = sp.x * w;
+          const sy = this.horizonY + 12 + sp.y * (playH - 18);
+          ctx.fillStyle = `rgba(255, 252, 226, ${(tw * sparkleVis * 0.85).toFixed(3)})`;
+          ctx.beginPath();
+          ctx.arc(sx, sy, sp.r * (0.6 + tw * 0.7), 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+
+      // Multi-layer blowing wind sand streaks & grains
+      const moteCount = Math.min(this.windMotes.length, Math.floor(34 + this.stormIntensity * 51));
+      const baseStreak = (4 + this.stormIntensity * 30) * (0.85 + this.windGust * 0.25);
       ctx.lineCap = 'round';
       for (let i = 0; i < moteCount; i++) {
         const m = this.windMotes[i];
+        const depth = m.layer === 1 ? 1.4 : 0.85;
+        const dx = Math.cos(this.windAngle) * baseStreak * depth;
+        const dy = Math.sin(this.windAngle) * baseStreak * depth;
         const mx = m.x * w;
         const my = m.y * h;
-        ctx.strokeStyle = `rgba(255, 240, 198, ${(m.alpha * (0.55 + this.stormIntensity * 1.4)).toFixed(3)})`;
-        ctx.lineWidth = m.size;
+        ctx.strokeStyle = `rgba(255, 240, 198, ${(m.alpha * (0.58 + this.stormIntensity * 1.4)).toFixed(3)})`;
+        ctx.lineWidth = m.size * (m.layer === 1 ? 1.15 : 0.9);
         ctx.beginPath();
         ctx.moveTo(mx, my);
         ctx.lineTo(mx + dx, my + dy);
