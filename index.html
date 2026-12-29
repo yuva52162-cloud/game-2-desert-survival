@@ -1,0 +1,154 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta name="theme-color" content="#1e150e" />
+  <title>Dune Drifter — Desert Survival</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <div id="game-shell" class="game-shell">
+    <canvas id="gameCanvas" aria-label="Desert survival game canvas"></canvas>
+
+    <!-- Top HUD -->
+    <header id="hud" class="hud hidden" aria-live="polite">
+      <div class="hud-left">
+        <div class="stat-pill" title="Health">
+          <span class="stat-icon" aria-hidden="true">♥</span>
+          <div class="bar-track" role="progressbar" aria-label="Health" aria-valuemin="0" aria-valuemax="100" id="healthRole">
+            <div id="healthBar" class="bar-fill bar-health" style="width: 100%"></div>
+          </div>
+          <span id="healthVal" class="stat-val">100</span>
+        </div>
+
+        <div class="stat-pill" title="Hydration">
+          <span class="stat-icon" aria-hidden="true">💧</span>
+          <div class="bar-track" role="progressbar" aria-label="Hydration" aria-valuemin="0" aria-valuemax="100" id="waterRole">
+            <div id="waterBar" class="bar-fill bar-water" style="width: 100%"></div>
+          </div>
+          <span id="waterVal" class="stat-val">100</span>
+        </div>
+
+        <div class="stat-pill" title="Stamina">
+          <span class="stat-icon" aria-hidden="true">⚡</span>
+          <div class="bar-track" role="progressbar" aria-label="Stamina" aria-valuemin="0" aria-valuemax="100" id="staminaRole">
+            <div id="staminaBar" class="bar-fill bar-stamina" style="width: 100%"></div>
+          </div>
+          <span id="staminaVal" class="stat-val">100</span>
+        </div>
+      </div>
+
+      <div class="hud-center">
+        <div class="status-chip" id="timeChip">
+          <span id="timeIcon" aria-hidden="true">☀</span>
+          <span id="dayLabel">Day 1</span>
+          <span class="dot-sep">•</span>
+          <span id="scoreLabel">0</span>
+        </div>
+        <div class="status-chip status-relics" title="Solar Relics Collected">
+          <span aria-hidden="true">◆</span>
+          <span id="relicLabel">0</span>
+        </div>
+        <div id="alertChip" class="alert-chip hidden"></div>
+      </div>
+
+      <div class="hud-right">
+        <button id="muteBtn" class="icon-btn" type="button" aria-label="Toggle sound" title="Mute / Unmute (M)">
+          <span id="muteIcon">🔊</span>
+        </button>
+        <button id="pauseBtn" class="icon-btn" type="button" aria-label="Pause game" title="Pause (P / Esc)">
+          <span>❚❚</span>
+        </button>
+      </div>
+    </header>
+
+    <!-- Start Overlay -->
+    <section id="menuOverlay" class="overlay" aria-labelledby="gameTitle">
+      <div class="panel">
+        <p class="eyebrow">HTML5 Responsive Canvas Engine</p>
+        <h1 id="gameTitle" class="title">Dune Drifter</h1>
+        <p class="subtitle">
+          Cross the endless dunes. Manage your water, shelter from sandstorms and midday heat, evade scorpions, and gather solar relics.
+        </p>
+
+        <div class="controls-grid">
+          <div class="ctrl-item"><kbd>WASD</kbd> / <kbd>Arrows</kbd><span>Move</span></div>
+          <div class="ctrl-item"><kbd>Shift</kbd><span>Sprint</span></div>
+          <div class="ctrl-item"><kbd>Space</kbd><span>Sand Dash</span></div>
+          <div class="ctrl-item"><kbd>P</kbd> / <kbd>Esc</kbd><span>Pause</span></div>
+        </div>
+
+        <div class="best-row">
+          <span>Best Score</span>
+          <strong id="menuBestScore">0</strong>
+        </div>
+
+        <button id="startBtn" class="primary-btn" type="button">Enter the Desert</button>
+      </div>
+    </section>
+
+    <!-- Pause Overlay -->
+    <section id="pauseOverlay" class="overlay hidden" aria-labelledby="pauseTitle">
+      <div class="panel panel-compact">
+        <h2 id="pauseTitle" class="title-sm">Paused</h2>
+        <p class="subtitle">Catch your breath in the shade.</p>
+        <div class="btn-stack">
+          <button id="resumeBtn" class="primary-btn" type="button">Resume</button>
+          <button id="restartFromPauseBtn" class="secondary-btn" type="button">Restart Run</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- Game Over Overlay -->
+    <section id="gameOverOverlay" class="overlay hidden" aria-labelledby="gameOverTitle">
+      <div class="panel panel-compact">
+        <p id="deathReason" class="eyebrow eyebrow-danger">Claimed by the Dunes</p>
+        <h2 id="gameOverTitle" class="title-sm">Journey Ended</h2>
+
+        <div class="stats-summary">
+          <div class="summary-card">
+            <span>Score</span>
+            <strong id="finalScore">0</strong>
+          </div>
+          <div class="summary-card">
+            <span>Days</span>
+            <strong id="finalDays">1</strong>
+          </div>
+          <div class="summary-card">
+            <span>Relics</span>
+            <strong id="finalRelics">0</strong>
+          </div>
+          <div class="summary-card">
+            <span>Best</span>
+            <strong id="finalBest">0</strong>
+          </div>
+        </div>
+
+        <div class="btn-stack">
+          <button id="retryBtn" class="primary-btn" type="button">Try Again</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- Touch Controls (visible on touch devices during play) -->
+    <div id="touchControls" class="touch-controls hidden" aria-hidden="true">
+      <div id="joystickZone" class="joystick-zone">
+        <div class="joystick-base">
+          <div id="joystickKnob" class="joystick-knob"></div>
+        </div>
+      </div>
+
+      <div class="touch-actions">
+        <button id="touchSprintBtn" class="touch-btn" type="button">RUN</button>
+        <button id="touchDashBtn" class="touch-btn touch-btn-accent" type="button">DASH</button>
+      </div>
+    </div>
+
+    <!-- Compact Engine Telemetry Badge (toggle via F3) -->
+    <aside id="debugBadge" class="debug-badge hidden" aria-hidden="true"></aside>
+  </div>
+
+  <script src="script.js"></script>
+</body>
+</html>
